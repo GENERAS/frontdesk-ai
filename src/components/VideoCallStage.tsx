@@ -66,6 +66,8 @@ interface VideoCallStageProps {
   simliNote: string | null;
   inputLevel: number;
   outputLevel: number;
+  isNodding: boolean;
+  microAckText: string | null;
   transcripts: TranscriptEntry[];
   copilotState: CopilotState | null;
   isBlackboardOpen: boolean;
@@ -117,6 +119,8 @@ export function VideoCallStage({
   simliNote,
   inputLevel,
   outputLevel,
+  isNodding,
+  microAckText,
   transcripts,
   copilotState,
   isBlackboardOpen,
@@ -359,9 +363,9 @@ export function VideoCallStage({
               ref={simliVideoRef}
               autoPlay
               playsInline
-              className={`w-full h-full object-cover ${
+              className={`w-full h-full object-cover transition-transform duration-200 ${
                 showSimliVideo ? "block" : "hidden"
-              }`}
+              } ${isNodding ? "presenter-nod" : ""}`}
             />
             <audio ref={simliAudioRef} autoPlay className="hidden" />
 
@@ -374,12 +378,17 @@ export function VideoCallStage({
                   referrerPolicy="no-referrer"
                   onError={() => setImageError(true)}
                   style={{
-                    transform: effectiveSpeaking
-                      ? `scale(${(1 + activeLevel * 0.028).toFixed(4)})`
-                      : undefined,
+                    transform:
+                      !isNodding && effectiveSpeaking
+                        ? `scale(${(1 + activeLevel * 0.028).toFixed(4)})`
+                        : undefined,
                   }}
                   className={`w-full h-full object-cover object-top transition-transform duration-150 ${
-                    isCallActive && !effectiveSpeaking ? "presenter-breathe" : ""
+                    isNodding
+                      ? "presenter-nod"
+                      : isCallActive && !effectiveSpeaking
+                        ? "presenter-breathe"
+                        : ""
                   }`}
                 />
               ) : (
@@ -465,7 +474,11 @@ export function VideoCallStage({
                     {latestUser.text}
                   </p>
                 )}
-                {latestAssistant ? (
+                {microAckText ? (
+                  <p className="text-sm sm:text-base font-medium text-amber-100 bg-black/75 backdrop-blur-xs border border-amber-400/30 px-4 py-2 rounded-2xl">
+                    {microAckText}
+                  </p>
+                ) : latestAssistant ? (
                   <p className="text-sm sm:text-base md:text-lg font-medium text-white bg-black/75 backdrop-blur-xs border border-white/10 px-4 py-2.5 rounded-2xl max-w-2xl leading-snug">
                     {latestAssistant.text}
                   </p>

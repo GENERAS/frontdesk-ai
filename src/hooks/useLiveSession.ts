@@ -34,6 +34,11 @@ interface UseLiveSessionOptions {
   onBlackboardQuiz: (quiz: BlackboardQuiz) => void;
 }
 
+interface DecodedTtsAudio {
+  pcm16: Uint8Array;
+  audioBuffer: AudioBuffer;
+}
+
 export function useLiveSession({
   mode,
   language,
@@ -55,6 +60,8 @@ export function useLiveSession({
   const [transcripts, setTranscripts] = useState<TranscriptEntry[]>([]);
   const [inputLevel, setInputLevel] = useState(0);
   const [outputLevel, setOutputLevel] = useState(0);
+  const [isNodding, setIsNodding] = useState(false);
+  const [microAckText, setMicroAckText] = useState<string | null>(null);
   const [voiceRouteMode, setVoiceRouteMode] =
     useState<VoiceRouteMode>("gemini-fallback");
 
@@ -65,18 +72,28 @@ export function useLiveSession({
   const processorRef = useRef<ScriptProcessorNode | null>(null);
 
   const isMicActiveRef = useRef(false);
+  const statusRef = useRef<PresenterStatus>("ready");
   const modeRef = useRef(mode);
   const languageRef = useRef(language);
   const dataSaverRef = useRef(dataSaver);
   const isSimliActiveRef = useRef(isSimliActive);
   const ijwiKeyRef = useRef(apiSettings.ijwiLabApiKeyOverride);
 
-  // Buffers for Kinyarwanda IjwiLab TTS + instant fallback to Gemini native voice
+  // Parallel-fetch, ordered-playback pipeline for Kinyarwanda IjwiLab TTS
   const rwTextBufferRef = useRef<string>("");
   const rwFallbackAudioQueueRef = useRef<string[]>([]);
   const rwTurnFailedRef = useRef<boolean>(false);
-  const rwTtsQueueRef = useRef<Promise<void>>(Promise.resolve());
-  const rwAbortControllerRef = useRef<AbortController | null>(null);
+  const rwPlaybackChainRef = useRef<Promise<void>>(Promise.resolve());
+  const rwActiveControllersRef = useRef<Set<AbortController>>(new Set());
+
+  // Pre-cached ultra-short Kinyarwanda micro-acknowledgment ("Yego.") & VAD state
+  const rwMicroAckCacheRef = useRef<DecodedTtsAudio | null>(null);
+  const rwMicroAckWarmingRef = useRef<boolean>(false);
+  const userIsSpeakingRef = useRef<boolean>(false);
+  const lastSpeechAtRef = useRef<number>(0);
+  const lastMicroAckAtRef = useRef<number>(0);
+  const nodTimerRef = useRef<number | null>(null);
+  const ackTextTimerRef = useRef<number | null>(null);
 
   const callbacksRef = useRef({
     onStartSimli,
@@ -86,6 +103,10 @@ export function useLiveSession({
     onBlackboardLesson,
     onBlackboardQuiz,
   });
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
 
   useEffect(() => {
     modeRef.current = mode;
@@ -144,6 +165,69 @@ export function useLiveSession({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const warmKinyarwandaMicroAck = useCallback(async () => {
+    if (rwMicroAckCacheRef.current || rwMicroAckWarmingRef.current) return;
+    rwMicroAckWarmingRef.current = true;
+    try {
+      const res = await fetch("/api/ijwilab/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: "Yego.",
+          lang: "rw",
+          speakerId: 0,
+          apiKeyOverride: ijwiKeyRef.current.trim() || undefined,
+        }),
+      });
+      if (!res.ok) return;
+      const arr = await res.arrayBuffer();
+      rwMicroAckCacheRef.current = await decodeAudioBlobTo16kPcm16(arr);
+    } catch {
+      // optional pre-warm; soft WebAudio cue handles fallback
+    } finally {
+      rwMicroAckWarmingRef.current = false;
+    }
+  }, []);
+
+  const triggerVadMicroReaction = useCallback(() => {
+    const now = performance.now();
+    if (now - lastMicroAckAtRef.current < 1600) return;
+    lastMicroAckAtRef.current = now;
+
+    setIsNodding(true);
+    if (nodTimerRef.current) window.clearTimeout(nodTimerRef.current);
+    nodTimerRef.current = window.setTimeout(() => setIsNodding(false), 700);
+
+    const ackPhrase =
+      languageRef.current === "rw"
+        ? "Yego..."
+        : languageRef.current === "fr"
+          ? "Oui..."
+          : "Mm-hm...";
+    setMicroAckText(ackPhrase);
+    if (ackTextTimerRef.current) window.clearTimeout(ackTextTimerRef.current);
+    ackTextTimerRef.current = window.setTimeout(() => setMicroAckText(null), 950);
+
+    if (
+      languageRef.current === "rw" &&
+      rwMicroAckCacheRef.current &&
+      !playerRef.current?.isPlaying()
+    ) {
+      const cached = rwMicroAckCacheRef.current;
+      if (isSimliActiveRef.current) {
+        const sent = callbacksRef.current.onSendSimliPcm16(cached.pcm16);
+        if (!sent) {
+          playerRef.current?.enqueueAudioBuffer(cached.audioBuffer);
+        }
+      } else {
+        playerRef.current?.enqueueAudioBuffer(cached.audioBuffer);
+      }
+      return;
+    }
+
+    playerRef.current?.playWarmAckCue();
+  }, []);
+
   const appendTranscript = useCallback(
     (speaker: "user" | "assistant" | "system", text: string) => {
       if (!text.trim()) return;
@@ -195,21 +279,31 @@ export function useLiveSession({
     }
   }, []);
 
-  const dispatchIjwiLabSpeech = useCallback(
+  const abortPendingIjwiRequests = useCallback(() => {
+    for (const controller of rwActiveControllersRef.current) {
+      controller.abort();
+    }
+    rwActiveControllersRef.current.clear();
+  }, []);
+
+  /**
+   * Parallel-fetch, ordered-playback streaming sentence queue for Kinyarwanda IjwiLab TTS.
+   * Each sentence begins fetching immediately while prior sentences play into Simli/Audio.
+   */
+  const dispatchIjwiLabSentence = useCallback(
     (sentence: string) => {
       const cleanText = sentence
         .replace(/[*_`#]/g, "")
         .replace(/\s+/g, " ")
         .trim();
-      if (!cleanText) return;
+      if (!cleanText || !/[a-zA-Z0-9À-ÿ]/.test(cleanText)) return;
 
-      rwTtsQueueRef.current = rwTtsQueueRef.current.then(async () => {
-        if (rwTurnFailedRef.current) return;
-        const controller = new AbortController();
-        rwAbortControllerRef.current = controller;
+      const controller = new AbortController();
+      rwActiveControllersRef.current.add(controller);
 
+      // Start HTTP fetch + WAV-to-16kHz PCM decode immediately in parallel
+      const fetchPromise: Promise<DecodedTtsAudio | null> = (async () => {
         try {
-          setStatus("explaining");
           const res = await fetch("/api/ijwilab/tts", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -221,27 +315,40 @@ export function useLiveSession({
             }),
             signal: controller.signal,
           });
-
           if (!res.ok) {
             throw new Error(`IjwiLab TTS HTTP ${res.status}`);
           }
-
           const arrayBuffer = await res.arrayBuffer();
-          const { pcm16, audioBuffer } = await decodeAudioBlobTo16kPcm16(arrayBuffer);
+          return await decodeAudioBlobTo16kPcm16(arrayBuffer);
+        } catch (err) {
+          if (controller.signal.aborted) return null;
+          throw err;
+        } finally {
+          rwActiveControllersRef.current.delete(controller);
+        }
+      })();
+
+      // Queue ONLY playback order so Sentence N+1 is already downloaded when Sentence N ends
+      rwPlaybackChainRef.current = rwPlaybackChainRef.current.then(async () => {
+        if (controller.signal.aborted || rwTurnFailedRef.current) return;
+        try {
+          const decoded = await fetchPromise;
+          if (!decoded || controller.signal.aborted) return;
 
           setVoiceRouteMode("simli-ijwilab");
-          // Discard fallback Gemini audio once IjwiLab audio succeeds
+          setMicroAckText(null);
           rwFallbackAudioQueueRef.current = [];
+          setStatus("explaining");
 
           if (isSimliActiveRef.current) {
-            const sent = callbacksRef.current.onSendSimliPcm16(pcm16);
+            const sent = callbacksRef.current.onSendSimliPcm16(decoded.pcm16);
             if (!sent) {
-              playerRef.current?.enqueueAudioBuffer(audioBuffer, () => {
+              playerRef.current?.enqueueAudioBuffer(decoded.audioBuffer, () => {
                 setStatus((prev) => (prev === "explaining" ? "listening" : prev));
               });
             }
           } else {
-            playerRef.current?.enqueueAudioBuffer(audioBuffer, () => {
+            playerRef.current?.enqueueAudioBuffer(decoded.audioBuffer, () => {
               setStatus((prev) => (prev === "explaining" ? "listening" : prev));
             });
           }
@@ -261,8 +368,45 @@ export function useLiveSession({
     [playGeminiNativeChunks]
   );
 
+  const flushReadyRwSentences = useCallback(
+    (forceRemainder = false) => {
+      let buf = rwTextBufferRef.current;
+
+      // Immediately dispatch every complete sentence ending with ., !, ?, …, or newline
+      while (true) {
+        const match = buf.match(/^([\s\S]*?[.!?…\n])/);
+        if (!match) break;
+        const candidate = match[1];
+        buf = buf.slice(candidate.length).trimStart();
+        if (candidate.trim().length >= 3) {
+          dispatchIjwiLabSentence(candidate);
+        }
+      }
+
+      // If a single unpunctuated clause gets long, split on comma/semicolon for fast start
+      if (buf.length > 65) {
+        const clauseMatch = buf.match(/^([\s\S]{20,}?[,;:])\s+/);
+        if (clauseMatch) {
+          const clause = clauseMatch[1];
+          buf = buf.slice(clauseMatch[0].length);
+          dispatchIjwiLabSentence(clause);
+        }
+      }
+
+      if (forceRemainder && buf.trim().length > 0) {
+        const remainder = buf.trim();
+        buf = "";
+        dispatchIjwiLabSentence(remainder);
+      }
+
+      rwTextBufferRef.current = buf;
+    },
+    [dispatchIjwiLabSentence]
+  );
+
   const stopMicrophone = useCallback(() => {
     isMicActiveRef.current = false;
+    userIsSpeakingRef.current = false;
     setIsMicActive(false);
     setInputLevel(0);
 
@@ -286,76 +430,101 @@ export function useLiveSession({
     }
   }, []);
 
-  const startMicrophone = useCallback(async (existingStream?: MediaStream) => {
-    if (isMicActiveRef.current) return true;
-    try {
-      const stream = existingStream
-        ? existingStream
-        : await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
-          });
-      if (!existingStream) {
-        micStreamRef.current = stream;
-      } else {
-        // Clone/reference audio tracks without owning video tracks
-        micStreamRef.current = new MediaStream(stream.getAudioTracks());
-      }
-
-      if (stream.getAudioTracks().length === 0) {
-        throw new Error("No audio track available in microphone stream.");
-      }
-
-      const inputCtx = new AudioContext({ sampleRate: 16000 });
-      inputAudioCtxRef.current = inputCtx;
-      if (inputCtx.state === "suspended") {
-        await inputCtx.resume();
-      }
-
-      const source = inputCtx.createMediaStreamSource(
-        new MediaStream(stream.getAudioTracks())
-      );
-      const processor = inputCtx.createScriptProcessor(4096, 1, 1);
-      processorRef.current = processor;
-
-      source.connect(processor);
-      processor.connect(inputCtx.destination);
-
-      isMicActiveRef.current = true;
-      setIsMicActive(true);
-      setMicAvailable(true);
-
-      processor.onaudioprocess = (event) => {
-        if (!isMicActiveRef.current) return;
-        const samples = event.inputBuffer.getChannelData(0);
-        setInputLevel(computeRmsLevel(samples));
-
-        if (wsRef.current?.readyState === WebSocket.OPEN) {
-          const base64 = float32ToPcm16Base64(samples);
-          const payload: ClientLiveMessage = { type: "audio", data: base64 };
-          wsRef.current.send(JSON.stringify(payload));
+  const startMicrophone = useCallback(
+    async (existingStream?: MediaStream) => {
+      if (isMicActiveRef.current) return true;
+      try {
+        const stream = existingStream
+          ? existingStream
+          : await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+            });
+        if (!existingStream) {
+          micStreamRef.current = stream;
+        } else {
+          micStreamRef.current = new MediaStream(stream.getAudioTracks());
         }
-      };
-      return true;
-    } catch (err) {
-      setMicAvailable(false);
-      setIsMicActive(false);
-      isMicActiveRef.current = false;
-      const msg =
-        err instanceof Error
-          ? err.message
-          : "Microphone access unavailable. You can still type or share your screen.";
-      setErrorMessage(msg);
-      return false;
-    }
-  }, []);
+
+        if (stream.getAudioTracks().length === 0) {
+          throw new Error("No audio track available in microphone stream.");
+        }
+
+        const inputCtx = new AudioContext({ sampleRate: 16000 });
+        inputAudioCtxRef.current = inputCtx;
+        if (inputCtx.state === "suspended") {
+          await inputCtx.resume();
+        }
+
+        const source = inputCtx.createMediaStreamSource(
+          new MediaStream(stream.getAudioTracks())
+        );
+        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+        processorRef.current = processor;
+
+        source.connect(processor);
+        processor.connect(inputCtx.destination);
+
+        isMicActiveRef.current = true;
+        setIsMicActive(true);
+        setMicAvailable(true);
+
+        processor.onaudioprocess = (event) => {
+          if (!isMicActiveRef.current) return;
+          const samples = event.inputBuffer.getChannelData(0);
+          const rms = computeRmsLevel(samples);
+          setInputLevel(rms);
+
+          // Voice Activity Detection: >500ms silence after speech triggers instant nod + micro-ack
+          const now = performance.now();
+          if (rms > 0.085) {
+            userIsSpeakingRef.current = true;
+            lastSpeechAtRef.current = now;
+          } else if (
+            userIsSpeakingRef.current &&
+            rms < 0.045 &&
+            now - lastSpeechAtRef.current > 500
+          ) {
+            userIsSpeakingRef.current = false;
+            if (
+              statusRef.current !== "explaining" &&
+              !playerRef.current?.isPlaying()
+            ) {
+              triggerVadMicroReaction();
+            }
+          }
+
+          if (wsRef.current?.readyState === WebSocket.OPEN) {
+            const base64 = float32ToPcm16Base64(samples);
+            const payload: ClientLiveMessage = { type: "audio", data: base64 };
+            wsRef.current.send(JSON.stringify(payload));
+          }
+        };
+        return true;
+      } catch (err) {
+        setMicAvailable(false);
+        setIsMicActive(false);
+        isMicActiveRef.current = false;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : "Microphone access unavailable. You can still type or share your screen.";
+        setErrorMessage(msg);
+        return false;
+      }
+    },
+    [triggerVadMicroReaction]
+  );
 
   const ensureSession = useCallback((): Promise<WebSocket> => {
     if (!dataSaverRef.current && !isSimliActiveRef.current) {
       void callbacksRef.current.onStartSimli();
+    }
+    if (languageRef.current === "rw") {
+      void warmKinyarwandaMicroAck();
     }
 
     if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
@@ -399,7 +568,6 @@ export function useLiveSession({
             case "audio":
               setStatus("explaining");
               if (languageRef.current === "rw" && !rwTurnFailedRef.current) {
-                // Buffer Gemini audio for fallback while IjwiLab TTS synthesizes Kinyarwanda
                 rwFallbackAudioQueueRef.current.push(msg.data);
               } else {
                 playGeminiNativeChunks([msg.data]);
@@ -412,17 +580,11 @@ export function useLiveSession({
               appendTranscript("assistant", msg.text);
               if (languageRef.current === "rw") {
                 rwTextBufferRef.current += msg.text;
-                // Stream sentence-by-sentence into IjwiLab TTS when a full clause finishes
-                const match = rwTextBufferRef.current.match(/^([\s\S]*?[.!?]\s+)/);
-                if (match && match[1].trim().length >= 24) {
-                  const sentence = match[1];
-                  rwTextBufferRef.current = rwTextBufferRef.current.slice(sentence.length);
-                  dispatchIjwiLabSpeech(sentence);
-                }
+                flushReadyRwSentences(false);
               }
               break;
             case "interrupted":
-              rwAbortControllerRef.current?.abort();
+              abortPendingIjwiRequests();
               rwTextBufferRef.current = "";
               rwFallbackAudioQueueRef.current = [];
               rwTurnFailedRef.current = false;
@@ -434,12 +596,8 @@ export function useLiveSession({
             case "turnComplete":
               finalizeActiveTranscripts();
               if (languageRef.current === "rw") {
-                const remainder = rwTextBufferRef.current.trim();
-                rwTextBufferRef.current = "";
-                if (remainder && !rwTurnFailedRef.current) {
-                  dispatchIjwiLabSpeech(remainder);
-                }
-                rwTtsQueueRef.current = rwTtsQueueRef.current.then(() => {
+                flushReadyRwSentences(true);
+                rwPlaybackChainRef.current = rwPlaybackChainRef.current.then(() => {
                   rwTurnFailedRef.current = false;
                   rwFallbackAudioQueueRef.current = [];
                 });
@@ -481,16 +639,18 @@ export function useLiveSession({
       };
     });
   }, [
+    abortPendingIjwiRequests,
     appendTranscript,
-    dispatchIjwiLabSpeech,
     finalizeActiveTranscripts,
+    flushReadyRwSentences,
     playGeminiNativeChunks,
     stopMicrophone,
+    warmKinyarwandaMicroAck,
   ]);
 
   const disconnectSession = useCallback(() => {
     stopMicrophone();
-    rwAbortControllerRef.current?.abort();
+    abortPendingIjwiRequests();
     rwTextBufferRef.current = "";
     rwFallbackAudioQueueRef.current = [];
     playerRef.current?.interrupt();
@@ -501,7 +661,7 @@ export function useLiveSession({
     }
     setIsConnected(false);
     setStatus("ready");
-  }, [stopMicrophone]);
+  }, [abortPendingIjwiRequests, stopMicrophone]);
 
   const toggleMicrophone = useCallback(async () => {
     if (!playerRef.current) {
@@ -511,6 +671,7 @@ export function useLiveSession({
 
     if (isMicActiveRef.current) {
       isMicActiveRef.current = false;
+      userIsSpeakingRef.current = false;
       setIsMicActive(false);
       setInputLevel(0);
       if (micStreamRef.current) {
@@ -521,7 +682,10 @@ export function useLiveSession({
       return;
     }
 
-    if (micStreamRef.current && micStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")) {
+    if (
+      micStreamRef.current &&
+      micStreamRef.current.getAudioTracks().some((t) => t.readyState === "live")
+    ) {
       for (const t of micStreamRef.current.getAudioTracks()) {
         t.enabled = true;
       }
@@ -570,12 +734,14 @@ export function useLiveSession({
 
   useEffect(() => {
     return () => {
+      if (nodTimerRef.current) window.clearTimeout(nodTimerRef.current);
+      if (ackTextTimerRef.current) window.clearTimeout(ackTextTimerRef.current);
       stopMicrophone();
-      rwAbortControllerRef.current?.abort();
+      abortPendingIjwiRequests();
       playerRef.current?.dispose();
       wsRef.current?.close();
     };
-  }, [stopMicrophone]);
+  }, [abortPendingIjwiRequests, stopMicrophone]);
 
   return {
     isConnected,
@@ -586,6 +752,8 @@ export function useLiveSession({
     transcripts,
     inputLevel,
     outputLevel,
+    isNodding,
+    microAckText,
     voiceRouteMode,
     ensureSession,
     disconnectSession,

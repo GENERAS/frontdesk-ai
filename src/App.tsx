@@ -20,7 +20,7 @@ import {
 const DEFAULT_FACE_ID = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
 
 const PROACTIVE_GREETING_INSTRUCTION =
-  "You have just connected to a live video call. Look at the first video frame from the user's camera or shared screen right now, greet them warmly as FrontDesk in their selected language, and immediately comment naturally on what you see (for example, the website open on their screen, their room lighting, or what they are holding) before they even say a word.";
+  "You just connected to a live video call. Look at the first video frame right now, greet the user warmly like a friend in 1 to 2 ultra-short sentences (under 15 words each), comment playfully on what you see, and ask one quick question.";
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>("copilot");
@@ -576,6 +576,8 @@ export default function App() {
         simliNote={simli.simliNote}
         inputLevel={live.inputLevel}
         outputLevel={live.outputLevel}
+        isNodding={live.isNodding}
+        microAckText={live.microAckText}
         transcripts={live.transcripts}
         copilotState={copilotState}
         isBlackboardOpen={isBlackboardOpen}
