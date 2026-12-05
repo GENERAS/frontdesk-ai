@@ -1,0 +1,229 @@
+/**
+ * Manual 16-bit PCM encoding, decoding, resampling (24kHz/WAV -> 16kHz PCM16 for Simli),
+ * and gapless audio playback utilities.
+ */
+
+export function float32ToPcm16Base64(float32: Float32Array): string {
+  const buffer = new ArrayBuffer(float32.length * 2);
+  const view = new DataView(buffer);
+  for (let i = 0; i < float32.length; i++) {
+    const clamped = Math.max(-1, Math.min(1, float32[i]));
+    view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+  }
+  const bytes = new Uint8Array(buffer);
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+export function pcm16Base64ToFloat32(base64: string): Float32Array {
+  const binary = atob(base64);
+  const byteLength = binary.length;
+  const bytes = new Uint8Array(byteLength);
+  for (let i = 0; i < byteLength; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const view = new DataView(bytes.buffer);
+  const sampleCount = Math.floor(byteLength / 2);
+  const float32 = new Float32Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    const int16 = view.getInt16(i * 2, true);
+    float32[i] = int16 / (int16 < 0 ? 0x8000 : 0x7fff);
+  }
+  return float32;
+}
+
+/**
+ * Resamples Float32 audio from any sample rate to 16kHz mono PCM16 little-endian bytes
+ * required by SimliClient.sendAudioData().
+ */
+export function resampleFloat32To16kPcm16Bytes(
+  samples: Float32Array,
+  sourceSampleRate: number
+): Uint8Array {
+  if (samples.length === 0) return new Uint8Array(0);
+  const targetRate = 16000;
+  const ratio = sourceSampleRate / targetRate;
+  const outLength = Math.max(1, Math.floor(samples.length / ratio));
+  const buffer = new ArrayBuffer(outLength * 2);
+  const view = new DataView(buffer);
+
+  for (let i = 0; i < outLength; i++) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = samples[Math.min(idx, samples.length - 1)];
+    const s1 = samples[Math.min(idx + 1, samples.length - 1)];
+    const interp = s0 + (s1 - s0) * frac;
+    const clamped = Math.max(-1, Math.min(1, interp));
+    view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
+  }
+
+  return new Uint8Array(buffer);
+}
+
+export function gemini24kBase64ToSimli16kPcm16(base64: string): Uint8Array {
+  const float32 = pcm16Base64ToFloat32(base64);
+  return resampleFloat32To16kPcm16Bytes(float32, 24000);
+}
+
+/**
+ * Decodes an encoded audio file (WAV/MP3/OGG from IjwiLab TTS) into 16kHz mono PCM16 bytes
+ * and also returns the decoded AudioBuffer for fallback direct playback.
+ */
+export async function decodeAudioBlobTo16kPcm16(
+  arrayBuffer: ArrayBuffer
+): Promise<{ pcm16: Uint8Array; audioBuffer: AudioBuffer }> {
+  const decodeCtx = new AudioContext();
+  try {
+    const audioBuffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+    const channels = audioBuffer.numberOfChannels;
+    const length = audioBuffer.length;
+    const mono = new Float32Array(length);
+
+    if (channels === 1) {
+      mono.set(audioBuffer.getChannelData(0));
+    } else {
+      for (let c = 0; c < channels; c++) {
+        const ch = audioBuffer.getChannelData(c);
+        for (let i = 0; i < length; i++) {
+          mono[i] += ch[i] / channels;
+        }
+      }
+    }
+
+    const pcm16 = resampleFloat32To16kPcm16Bytes(mono, audioBuffer.sampleRate);
+    return { pcm16, audioBuffer };
+  } finally {
+    void decodeCtx.close();
+  }
+}
+
+export function computeRmsLevel(samples: Float32Array): number {
+  let sum = 0;
+  for (let i = 0; i < samples.length; i++) {
+    sum += samples[i] * samples[i];
+  }
+  const rms = Math.sqrt(sum / Math.max(1, samples.length));
+  return Math.min(1, rms * 4.5);
+}
+
+export class PcmAudioPlayer {
+  private ctx: AudioContext | null = null;
+  private analyser: AnalyserNode | null = null;
+  private nextStartTime = 0;
+  private activeSources = new Set<AudioBufferSourceNode>();
+  private freqData: Uint8Array<ArrayBuffer> | null = null;
+
+  public ensureContext(): AudioContext {
+    if (!this.ctx) {
+      this.ctx = new AudioContext({ sampleRate: 24000 });
+      this.analyser = this.ctx.createAnalyser();
+      this.analyser.fftSize = 64;
+      this.analyser.smoothingTimeConstant = 0.6;
+      this.analyser.connect(this.ctx.destination);
+      this.freqData = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
+    }
+    if (this.ctx.state === "suspended") {
+      void this.ctx.resume();
+    }
+    return this.ctx;
+  }
+
+  public enqueueBase64Pcm(base64: string, onPlaybackEnded?: () => void) {
+    const ctx = this.ensureContext();
+    const float32 = pcm16Base64ToFloat32(base64);
+    if (float32.length === 0) return;
+
+    const buffer = ctx.createBuffer(1, float32.length, 24000);
+    buffer.copyToChannel(new Float32Array(float32), 0);
+    this.scheduleAudioBuffer(buffer, onPlaybackEnded);
+  }
+
+  public enqueueAudioBuffer(sourceBuffer: AudioBuffer, onPlaybackEnded?: () => void) {
+    const ctx = this.ensureContext();
+    const buffer = ctx.createBuffer(
+      sourceBuffer.numberOfChannels,
+      sourceBuffer.length,
+      sourceBuffer.sampleRate
+    );
+    for (let c = 0; c < sourceBuffer.numberOfChannels; c++) {
+      buffer.copyToChannel(new Float32Array(sourceBuffer.getChannelData(c)), c);
+    }
+    this.scheduleAudioBuffer(buffer, onPlaybackEnded);
+  }
+
+  private scheduleAudioBuffer(buffer: AudioBuffer, onPlaybackEnded?: () => void) {
+    const ctx = this.ensureContext();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    if (this.analyser) {
+      source.connect(this.analyser);
+    } else {
+      source.connect(ctx.destination);
+    }
+
+    const now = ctx.currentTime;
+    if (this.nextStartTime < now + 0.01) {
+      this.nextStartTime = now + 0.02;
+    }
+
+    const startAt = this.nextStartTime;
+    this.nextStartTime = startAt + buffer.duration;
+    this.activeSources.add(source);
+
+    source.onended = () => {
+      this.activeSources.delete(source);
+      if (this.activeSources.size === 0 && onPlaybackEnded) {
+        onPlaybackEnded();
+      }
+    };
+
+    source.start(startAt);
+  }
+
+  public interrupt() {
+    for (const source of this.activeSources) {
+      try {
+        source.stop();
+      } catch {
+        // ignore
+      }
+    }
+    this.activeSources.clear();
+    if (this.ctx) {
+      this.nextStartTime = this.ctx.currentTime;
+    } else {
+      this.nextStartTime = 0;
+    }
+  }
+
+  public isPlaying(): boolean {
+    return this.activeSources.size > 0;
+  }
+
+  public getOutputLevel(): number {
+    if (!this.analyser || !this.freqData || this.activeSources.size === 0) {
+      return 0;
+    }
+    this.analyser.getByteFrequencyData(this.freqData);
+    let total = 0;
+    for (let i = 0; i < this.freqData.length; i++) {
+      total += this.freqData[i];
+    }
+    return Math.min(1, total / (this.freqData.length * 140));
+  }
+
+  public dispose() {
+    this.interrupt();
+    if (this.ctx) {
+      void this.ctx.close();
+      this.ctx = null;
+      this.analyser = null;
+      this.freqData = null;
+    }
+  }
+}

@@ -1,0 +1,607 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiSettingsDrawer } from "./components/ApiSettingsDrawer";
+import { VideoCallStage, type ActivePipFeed } from "./components/VideoCallStage";
+import { useLiveSession } from "./hooks/useLiveSession";
+import { useSimliPresenter } from "./hooks/useSimliPresenter";
+import type {
+  ApiSettingsConfig,
+  AppMode,
+  BlackboardLesson,
+  BlackboardQuiz,
+  CopilotState,
+  LanguageCode,
+  ServerConfigStatus,
+} from "./types";
+import {
+  captureVideoFrameAsJpeg,
+  compressImageFileToJpeg,
+} from "./utils/screenCapture";
+
+const DEFAULT_FACE_ID = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
+
+const PROACTIVE_GREETING_INSTRUCTION =
+  "You have just connected to a live video call. Look at the first video frame from the user's camera or shared screen right now, greet them warmly as FrontDesk in their selected language, and immediately comment naturally on what you see (for example, the website open on their screen, their room lighting, or what they are holding) before they even say a word.";
+
+export default function App() {
+  const [mode, setMode] = useState<AppMode>("copilot");
+  const [language, setLanguage] = useState<LanguageCode>("rw");
+  const [dataSaver, setDataSaver] = useState(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+
+  const [isCallActive, setIsCallActive] = useState(false);
+  const [isCameraOn, setIsCameraOn] = useState(false);
+  const [activeFeed, setActiveFeed] = useState<ActivePipFeed>("off");
+  const [privacyBlur, setPrivacyBlur] = useState(false);
+  const [screenBlockedBanner, setScreenBlockedBanner] = useState(false);
+  const [uploadedScreenshotUrl, setUploadedScreenshotUrl] = useState<
+    string | null
+  >(null);
+  const [isBlackboardOpen, setIsBlackboardOpen] = useState(false);
+
+  const [configStatus, setConfigStatus] = useState<ServerConfigStatus | null>(
+    null
+  );
+  const [apiSettings, setApiSettings] = useState<ApiSettingsConfig>({
+    simliFaceId: DEFAULT_FACE_ID,
+    simliApiKeyOverride: "",
+    ijwiLabApiKeyOverride: "",
+    enableSimliAvatar: true,
+  });
+
+  const [copilotState, setCopilotState] = useState<CopilotState | null>(null);
+  const [blackboardLesson, setBlackboardLesson] =
+    useState<BlackboardLesson | null>(null);
+  const [blackboardQuiz, setBlackboardQuiz] =
+    useState<BlackboardQuiz | null>(null);
+
+  const pipVideoRef = useRef<HTMLVideoElement | null>(null);
+  const webcamStreamRef = useRef<MediaStream | null>(null);
+  const screenStreamRef = useRef<MediaStream | null>(null);
+  const hasGreetedThisCallRef = useRef(false);
+
+  const isCallActiveRef = useRef(isCallActive);
+  const activeFeedRef = useRef(activeFeed);
+  const isCameraOnRef = useRef(isCameraOn);
+  const privacyBlurRef = useRef(privacyBlur);
+  const dataSaverRef = useRef(dataSaver);
+
+  useEffect(() => {
+    isCallActiveRef.current = isCallActive;
+  }, [isCallActive]);
+  useEffect(() => {
+    activeFeedRef.current = activeFeed;
+  }, [activeFeed]);
+  useEffect(() => {
+    isCameraOnRef.current = isCameraOn;
+  }, [isCameraOn]);
+  useEffect(() => {
+    privacyBlurRef.current = privacyBlur;
+  }, [privacyBlur]);
+  useEffect(() => {
+    dataSaverRef.current = dataSaver;
+  }, [dataSaver]);
+
+  useEffect(() => {
+    fetch("/api/config/status")
+      .then((res) => res.json())
+      .then((status: ServerConfigStatus) => {
+        setConfigStatus(status);
+        if (status.defaultSimliFaceId) {
+          setApiSettings((prev) => ({
+            ...prev,
+            simliFaceId: status.defaultSimliFaceId,
+          }));
+        }
+      })
+      .catch(() => undefined);
+  }, []);
+
+  const simli = useSimliPresenter({
+    apiSettings,
+    dataSaver,
+  });
+
+  const handleCopilotUpdate = useCallback((update: CopilotState) => {
+    setCopilotState(update);
+  }, []);
+
+  const handleBlackboardLesson = useCallback((lesson: BlackboardLesson) => {
+    setBlackboardLesson(lesson);
+  }, []);
+
+  const handleBlackboardQuiz = useCallback((quiz: BlackboardQuiz) => {
+    setBlackboardQuiz(quiz);
+  }, []);
+
+  const live = useLiveSession({
+    mode,
+    language,
+    dataSaver,
+    apiSettings,
+    isSimliActive: simli.isSimliActive,
+    onStartSimli: simli.startSimli,
+    onSendSimliPcm16: simli.sendPcm16Audio,
+    onClearSimliBuffer: simli.clearAudioBuffer,
+    onCopilotUpdate: handleCopilotUpdate,
+    onBlackboardLesson: handleBlackboardLesson,
+    onBlackboardQuiz: handleBlackboardQuiz,
+  });
+
+  // Keep PiP <video> srcObject synchronized with active feed
+  const attachPipStream = useCallback(() => {
+    const videoEl = pipVideoRef.current;
+    if (!videoEl) return;
+    const stream =
+      activeFeed === "screen"
+        ? screenStreamRef.current
+        : activeFeed === "webcam" && isCameraOn
+          ? webcamStreamRef.current
+          : null;
+    if (videoEl.srcObject !== stream) {
+      videoEl.srcObject = stream;
+      if (stream) {
+        void videoEl.play().catch(() => undefined);
+      }
+    }
+  }, [activeFeed, isCameraOn]);
+
+  useEffect(() => {
+    attachPipStream();
+  }, [attachPipStream]);
+
+  const sendProactiveGreetingWithFrame = useCallback(async () => {
+    if (!isCallActiveRef.current || hasGreetedThisCallRef.current) return;
+    const videoEl = pipVideoRef.current;
+    if (!videoEl || videoEl.videoWidth === 0) return;
+
+    hasGreetedThisCallRef.current = true;
+    await live.ensureSession();
+
+    const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
+    if (captured?.base64) {
+      live.sendVideoFrame(captured.base64);
+    }
+    await live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
+  }, [live]);
+
+  // Continuous 1 FPS JPEG streaming whenever Webcam or Shared Screen is active
+  useEffect(() => {
+    const shouldStreamVideo =
+      isCallActive &&
+      ((activeFeed === "webcam" && isCameraOn) || activeFeed === "screen");
+    if (!shouldStreamVideo) return;
+
+    const timer = window.setInterval(() => {
+      if (privacyBlurRef.current && activeFeedRef.current === "screen") return;
+      const videoEl = pipVideoRef.current;
+      if (!videoEl || videoEl.videoWidth === 0) return;
+      const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
+      if (captured?.base64) {
+        live.sendVideoFrame(captured.base64);
+      }
+    }, 1000);
+
+    return () => window.clearInterval(timer);
+  }, [isCallActive, activeFeed, isCameraOn, live]);
+
+  const stopWebcamTracks = useCallback(() => {
+    if (webcamStreamRef.current) {
+      for (const track of webcamStreamRef.current.getVideoTracks()) {
+        track.stop();
+      }
+      webcamStreamRef.current = null;
+    }
+    setIsCameraOn(false);
+  }, []);
+
+  const stopScreenTracks = useCallback(() => {
+    if (screenStreamRef.current) {
+      for (const track of screenStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      screenStreamRef.current = null;
+    }
+  }, []);
+
+  const handleStartCall = useCallback(async () => {
+    setIsCallActive(true);
+    isCallActiveRef.current = true;
+    hasGreetedThisCallRef.current = false;
+    setScreenBlockedBanner(false);
+
+    const sessionPromise = live.ensureSession();
+
+    try {
+      const mediaStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      webcamStreamRef.current = mediaStream;
+      setIsCameraOn(true);
+      setActiveFeed("webcam");
+      isCameraOnRef.current = true;
+      activeFeedRef.current = "webcam";
+
+      if (pipVideoRef.current) {
+        pipVideoRef.current.srcObject = mediaStream;
+        void pipVideoRef.current.play().catch(() => undefined);
+      }
+
+      await sessionPromise;
+      await live.startMicrophone(mediaStream);
+
+      // Fallback timer in case onLoadedData fired before session resolved
+      setTimeout(() => {
+        if (isCallActiveRef.current && !hasGreetedThisCallRef.current) {
+          if (pipVideoRef.current && pipVideoRef.current.videoWidth > 0) {
+            void sendProactiveGreetingWithFrame();
+          } else {
+            hasGreetedThisCallRef.current = true;
+            void live.sendTextPrompt(
+              "You have just connected to a live video call with the user. Greet them warmly as FrontDesk in their selected language and ask how you can help today.",
+              false
+            );
+          }
+        }
+      }, 650);
+    } catch {
+      // Webcam blocked or unavailable: still try audio-only mic + greet warmly
+      setIsCameraOn(false);
+      setActiveFeed("off");
+      await sessionPromise;
+      await live.startMicrophone();
+      if (!hasGreetedThisCallRef.current) {
+        hasGreetedThisCallRef.current = true;
+        await live.sendTextPrompt(
+          "You have just connected to a live video call with the user (their camera is currently unavailable). Greet them warmly as FrontDesk in their selected language and offer help with their screen or a lesson.",
+          false
+        );
+      }
+    }
+  }, [live, sendProactiveGreetingWithFrame]);
+
+  const handleEndCall = useCallback(() => {
+    setIsCallActive(false);
+    isCallActiveRef.current = false;
+    hasGreetedThisCallRef.current = false;
+    setActiveFeed("off");
+    setUploadedScreenshotUrl(null);
+    setPrivacyBlur(false);
+    stopScreenTracks();
+    if (webcamStreamRef.current) {
+      for (const track of webcamStreamRef.current.getTracks()) {
+        track.stop();
+      }
+      webcamStreamRef.current = null;
+    }
+    setIsCameraOn(false);
+    if (pipVideoRef.current) {
+      pipVideoRef.current.srcObject = null;
+    }
+    live.disconnectSession();
+    void simli.stopSimli();
+  }, [live, simli, stopScreenTracks]);
+
+  const handleToggleCamera = useCallback(async () => {
+    if (isCameraOn) {
+      stopWebcamTracks();
+      if (activeFeed === "webcam") {
+        setActiveFeed("off");
+      }
+      return;
+    }
+
+    try {
+      const videoStream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        audio: false,
+      });
+      webcamStreamRef.current = videoStream;
+      setIsCameraOn(true);
+      if (activeFeed !== "screen") {
+        setActiveFeed("webcam");
+      }
+    } catch {
+      setIsCameraOn(false);
+    }
+  }, [activeFeed, isCameraOn, stopWebcamTracks]);
+
+  const handleToggleScreenShare = useCallback(async () => {
+    if (activeFeed === "screen") {
+      stopScreenTracks();
+      setPrivacyBlur(false);
+      setActiveFeed(isCameraOn && webcamStreamRef.current ? "webcam" : "off");
+      return;
+    }
+
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      setScreenBlockedBanner(true);
+      return;
+    }
+
+    try {
+      const screenStream = await navigator.mediaDevices.getDisplayMedia({
+        video: true,
+      });
+
+      screenStreamRef.current = screenStream;
+      setScreenBlockedBanner(false);
+      setUploadedScreenshotUrl(null);
+      setActiveFeed("screen");
+      activeFeedRef.current = "screen";
+
+      if (!isCallActiveRef.current) {
+        setIsCallActive(true);
+        isCallActiveRef.current = true;
+      }
+
+      const [track] = screenStream.getVideoTracks();
+      if (track) {
+        track.onended = () => {
+          stopScreenTracks();
+          setPrivacyBlur(false);
+          setActiveFeed(
+            isCameraOnRef.current && webcamStreamRef.current ? "webcam" : "off"
+          );
+        };
+      }
+
+      await live.ensureSession();
+
+      requestAnimationFrame(() => {
+        if (pipVideoRef.current) {
+          pipVideoRef.current.srcObject = screenStream;
+          void pipVideoRef.current.play().catch(() => undefined);
+        }
+      });
+
+      setTimeout(() => {
+        const videoEl = pipVideoRef.current;
+        if (videoEl && videoEl.videoWidth > 0 && !privacyBlurRef.current) {
+          const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
+          if (captured?.base64) {
+            live.sendVideoFrame(captured.base64);
+            if (!hasGreetedThisCallRef.current) {
+              hasGreetedThisCallRef.current = true;
+              void live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
+            } else {
+              void live.sendTextPrompt(
+                "I just started sharing my screen. Look at what is open on my screen, describe it briefly, and give me ONE clear step at a time.",
+                false
+              );
+            }
+          }
+        }
+      }, 650);
+    } catch (err) {
+      console.warn("getDisplayMedia failed or blocked in iframe:", err);
+      // Keep webcam active in PiP and display clear iframe instruction banner
+      setScreenBlockedBanner(true);
+    }
+  }, [activeFeed, isCameraOn, live, stopScreenTracks]);
+
+  const handleUploadScreenshot = useCallback(
+    async (file: File) => {
+      if (!file.type.startsWith("image/")) return;
+      try {
+        stopScreenTracks();
+        const { base64, previewUrl } = await compressImageFileToJpeg(
+          file,
+          dataSaverRef.current
+        );
+        setUploadedScreenshotUrl(previewUrl);
+        setScreenBlockedBanner(false);
+        setActiveFeed("screenshot");
+        if (!isCallActiveRef.current) {
+          setIsCallActive(true);
+          isCallActiveRef.current = true;
+        }
+        await live.ensureSession();
+        live.sendVideoFrame(base64);
+        hasGreetedThisCallRef.current = true;
+        await live.sendTextPrompt(
+          language === "rw"
+            ? "Nohereje ifoto ya ecran (screenshot). Mbwira ibigaragaraho kandi umpe intambwe imwe gusa yoroshye yo gukurikiza."
+            : language === "fr"
+              ? "J'ai envoyé une capture d'écran. Décris ce que tu vois et donne-moi une seule étape claire."
+              : "I uploaded a screenshot of my screen. Please describe what you see on the page and give me ONE clear step at a time.",
+          false
+        );
+      } catch (err) {
+        console.error("Screenshot upload failed:", err);
+      }
+    },
+    [language, live, stopScreenTracks]
+  );
+
+  const handleSwitchBackToWebcam = useCallback(() => {
+    setUploadedScreenshotUrl(null);
+    setPrivacyBlur(false);
+    setActiveFeed(isCameraOn && webcamStreamRef.current ? "webcam" : "off");
+  }, [isCameraOn]);
+
+  const handleToggleBlackboard = useCallback(() => {
+    setIsBlackboardOpen((prev) => {
+      const next = !prev;
+      setMode(next ? "lecture" : "copilot");
+      return next;
+    });
+  }, []);
+
+  const handleToggleDataSaver = useCallback(() => {
+    setDataSaver((prev) => {
+      const next = !prev;
+      if (!next && live.isConnected && apiSettings.enableSimliAvatar) {
+        setTimeout(() => {
+          void simli.startSimli();
+        }, 100);
+      }
+      return next;
+    });
+  }, [apiSettings.enableSimliAvatar, live.isConnected, simli]);
+
+  const handleSaveSettings = useCallback(
+    (next: ApiSettingsConfig, reconnectAvatar: boolean) => {
+      setApiSettings(next);
+      if (reconnectAvatar) {
+        void simli.stopSimli().then(() => {
+          if (next.enableSimliAvatar && !dataSaver) {
+            setTimeout(() => {
+              void simli.startSimli();
+            }, 150);
+          }
+        });
+      }
+    },
+    [dataSaver, simli]
+  );
+
+  const handleMarkStepDone = useCallback(
+    (stepId: string) => {
+      let clickedLabel = "";
+      setCopilotState((prev) => {
+        if (!prev) return prev;
+        let nextActiveSet = false;
+        const nextSteps = prev.steps.map((step) => {
+          if (step.id === stepId) {
+            clickedLabel = step.label;
+            return { ...step, status: "done" as const };
+          }
+          if (!nextActiveSet && step.status !== "done") {
+            nextActiveSet = true;
+            return { ...step, status: "active" as const };
+          }
+          return step;
+        });
+        const nextActive = nextSteps.find((s) => s.status === "active");
+        return {
+          ...prev,
+          currentInstruction: nextActive
+            ? nextActive.label
+            : "All listed steps completed! Share your next screen or ask FrontDesk what to do next.",
+          steps: nextSteps,
+        };
+      });
+
+      if (clickedLabel) {
+        void live.sendTextPrompt(
+          `I completed the step: "${clickedLabel}". Please check my screen and guide me on the next single step.`,
+          true
+        );
+      }
+    },
+    [live]
+  );
+
+  const handleStartTopic = useCallback(
+    (topic: string) => {
+      setMode("lecture");
+      setIsBlackboardOpen(true);
+      setBlackboardQuiz(null);
+      if (!isCallActiveRef.current) {
+        setIsCallActive(true);
+        isCallActiveRef.current = true;
+      }
+      hasGreetedThisCallRef.current = true;
+      const prompt =
+        language === "rw"
+          ? `Ndashaka kwiga kuri: "${topic}". Banza utegure ibice by'isomo (modules), ukoreshe update_blackboard_lesson wandike ku kibaho igice cya 1, maze usobanure mu ijwi rituje kandi ubaze niba numva.`
+          : language === "fr"
+            ? `Je souhaite suivre un cours interactif sur : "${topic}". Divise le sujet en modules clairs, utilise update_blackboard_lesson pour afficher le module 1 sur le tableau noir et explique-le à voix haute.`
+            : `Please teach me an interactive classroom lecture on: "${topic}". Break it into clear modules, call update_blackboard_lesson to display Module 1 with notes and a concept diagram on the Smart Blackboard, explain it aloud, and check if I understand.`;
+      void live.sendTextPrompt(prompt, true);
+    },
+    [language, live]
+  );
+
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (const item of items) {
+        if (item.type.startsWith("image/")) {
+          const file = item.getAsFile();
+          if (file) {
+            void handleUploadScreenshot(file);
+            break;
+          }
+        }
+      }
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+  }, [handleUploadScreenshot]);
+
+  useEffect(() => {
+    return () => {
+      stopScreenTracks();
+      if (webcamStreamRef.current) {
+        for (const track of webcamStreamRef.current.getTracks()) {
+          track.stop();
+        }
+      }
+    };
+  }, [stopScreenTracks]);
+
+  return (
+    <>
+      <VideoCallStage
+        language={language}
+        onLanguageChange={setLanguage}
+        dataSaver={dataSaver}
+        onToggleDataSaver={handleToggleDataSaver}
+        onOpenSettings={() => setIsSettingsOpen(true)}
+        isCallActive={isCallActive}
+        status={live.status}
+        isMicActive={live.isMicActive}
+        isCameraOn={isCameraOn}
+        activeFeed={activeFeed}
+        privacyBlur={privacyBlur}
+        onTogglePrivacyBlur={() => setPrivacyBlur((prev) => !prev)}
+        screenBlockedBanner={screenBlockedBanner}
+        onDismissScreenBanner={() => setScreenBlockedBanner(false)}
+        uploadedScreenshotUrl={uploadedScreenshotUrl}
+        errorMessage={live.errorMessage}
+        onDismissError={live.clearError}
+        simliVideoRef={simli.videoRef}
+        simliAudioRef={simli.audioRef}
+        pipVideoRef={pipVideoRef}
+        simliState={simli.simliState}
+        simliSpeaking={simli.simliSpeaking}
+        simliNote={simli.simliNote}
+        inputLevel={live.inputLevel}
+        outputLevel={live.outputLevel}
+        transcripts={live.transcripts}
+        copilotState={copilotState}
+        isBlackboardOpen={isBlackboardOpen}
+        onToggleBlackboard={handleToggleBlackboard}
+        lesson={blackboardLesson}
+        quiz={blackboardQuiz}
+        onStartCall={() => void handleStartCall()}
+        onEndCall={handleEndCall}
+        onToggleMute={() => void live.toggleMicrophone()}
+        onToggleScreenShare={() => void handleToggleScreenShare()}
+        onToggleCamera={() => void handleToggleCamera()}
+        onUploadScreenshot={(file) => void handleUploadScreenshot(file)}
+        onSwitchBackToWebcam={handleSwitchBackToWebcam}
+        onSendText={(text, show) => void live.sendTextPrompt(text, show)}
+        onStartTopic={handleStartTopic}
+        onMarkStepDone={handleMarkStepDone}
+        onPipVideoLoadedData={() => void sendProactiveGreetingWithFrame()}
+      />
+
+      <ApiSettingsDrawer
+        isOpen={isSettingsOpen}
+        configStatus={configStatus}
+        settings={apiSettings}
+        onClose={() => setIsSettingsOpen(false)}
+        onSave={handleSaveSettings}
+      />
+    </>
+  );
+}

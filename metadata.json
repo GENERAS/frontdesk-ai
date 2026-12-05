@@ -1,0 +1,6 @@
+{
+  "name": "FrontDesk Rwanda",
+  "description": "Real-time voice and screen-guided AI digital assistant and interactive classroom lecturer for Rwandan users in Kinyarwanda, English, and French.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
