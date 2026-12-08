@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogLevel, SimliClient } from "simli-client";
 import type { ApiSettingsConfig } from "../types";
+import { getApiUrl } from "../utils/backendUrl";
 
 export type SimliConnectionState =
   | "idle"
@@ -77,7 +78,7 @@ export function useSimliPresenter({
     setSimliNote(null);
 
     try {
-      const response = await fetch("/api/simli/token", {
+      const response = await fetch(getApiUrl("/api/simli/token"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -86,11 +87,19 @@ export function useSimliPresenter({
         }),
       });
 
-      const data = (await response.json()) as {
+      const rawText = await response.text();
+      let data: {
         session_token?: string;
         iceServers?: RTCIceServer[] | null;
         error?: string;
-      };
+      } = {};
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        throw new Error(
+          "Simli avatar service is unavailable on this host — using studio presenter."
+        );
+      }
 
       if (!response.ok || !data.session_token) {
         throw new Error(data.error || "Unable to create Simli session token.");

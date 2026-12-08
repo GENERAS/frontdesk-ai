@@ -230,6 +230,22 @@ async function startServer() {
   const app = express();
   app.use(express.json({ limit: "2mb" }));
 
+  // Allow optional split-origin frontend (e.g. Vercel UI + Cloud Run/Render Node backend)
+  app.use((req, res, next) => {
+    const origin = req.headers.origin;
+    if (origin) {
+      res.setHeader("Access-Control-Allow-Origin", origin);
+      res.setHeader("Vary", "Origin");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
+    }
+    if (req.method === "OPTIONS") {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.get("/api/health", (_req, res) => {
     res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
   });
@@ -422,10 +438,25 @@ async function startServer() {
   wss.on("connection", (clientWs) => {
     let session: Awaited<ReturnType<typeof liveAi.live.connect>> | null = null;
     let isClosing = false;
+    let isAlive = true;
     let currentMode: AppMode = "copilot";
     let currentLanguage: LanguageCode = "rw";
     let sessionStarting = false;
     const pendingMessages: ClientLiveMessage[] = [];
+
+    clientWs.on("pong", () => {
+      isAlive = true;
+    });
+
+    const heartbeatTimer = setInterval(() => {
+      if (clientWs.readyState !== WebSocket.OPEN) return;
+      if (!isAlive) {
+        clientWs.terminate();
+        return;
+      }
+      isAlive = false;
+      clientWs.ping();
+    }, 20000);
 
     const connectGeminiLive = async (mode: AppMode, language: LanguageCode) => {
       if (session || sessionStarting || isClosing) return;
@@ -634,6 +665,7 @@ async function startServer() {
 
     clientWs.on("close", () => {
       isClosing = true;
+      clearInterval(heartbeatTimer);
       if (session) {
         try {
           session.close();
@@ -655,7 +687,7 @@ async function startServer() {
   } else {
     const distPath = path.resolve(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("/{*path}", (_req, res) => {
+    app.get("*", (_req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

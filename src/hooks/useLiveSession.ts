@@ -19,6 +19,7 @@ import {
   gemini24kBase64ToSimli16kPcm16,
   PcmAudioPlayer,
 } from "../utils/audio";
+import { getApiUrl, getLiveWsUrl } from "../utils/backendUrl";
 
 interface UseLiveSessionOptions {
   mode: AppMode;
@@ -169,7 +170,7 @@ export function useLiveSession({
     if (rwMicroAckCacheRef.current || rwMicroAckWarmingRef.current) return;
     rwMicroAckWarmingRef.current = true;
     try {
-      const res = await fetch("/api/ijwilab/tts", {
+      const res = await fetch(getApiUrl("/api/ijwilab/tts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -304,7 +305,7 @@ export function useLiveSession({
       // Start HTTP fetch + WAV-to-16kHz PCM decode immediately in parallel
       const fetchPromise: Promise<DecodedTtsAudio | null> = (async () => {
         try {
-          const res = await fetch("/api/ijwilab/tts", {
+          const res = await fetch(getApiUrl("/api/ijwilab/tts"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -540,11 +541,41 @@ export function useLiveSession({
       setErrorMessage(null);
       setStatus("connecting");
 
-      const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-      const ws = new WebSocket(`${protocol}//${window.location.host}/live`);
+      const ws = new WebSocket(getLiveWsUrl());
       wsRef.current = ws;
+      let didOpen = false;
+      let didFail = false;
+
+      const diagnoseConnectionFailure = async () => {
+        try {
+          const healthRes = await fetch(getApiUrl("/api/health"));
+          const text = await healthRes.text();
+          let parsed: { ok?: boolean; hasApiKey?: boolean } | null = null;
+          try {
+            parsed = JSON.parse(text) as { ok?: boolean; hasApiKey?: boolean };
+          } catch {
+            parsed = null;
+          }
+          if (!healthRes.ok || !parsed?.ok) {
+            setErrorMessage(
+              "Live voice backend is not running on this host. Static/serverless hosts like Vercel cannot run WebSocket servers — host this app on a Node server (Cloud Run, Render, Railway) or set VITE_BACKEND_URL."
+            );
+            return;
+          }
+          if (parsed.hasApiKey === false) {
+            setErrorMessage(
+              "GEMINI_API_KEY is missing on the hosted server. Add GEMINI_API_KEY to your server environment variables."
+            );
+            return;
+          }
+        } catch {
+          // Fall through to standard disconnect message if health check also failed
+        }
+        setErrorMessage("Live connection interrupted. Please try reconnecting.");
+      };
 
       ws.onopen = () => {
+        didOpen = true;
         const initMsg: ClientLiveMessage = {
           type: "init",
           mode: modeRef.current,
@@ -626,16 +657,27 @@ export function useLiveSession({
       };
 
       ws.onerror = () => {
-        setErrorMessage("Live connection interrupted. Please try reconnecting.");
+        if (didFail) return;
+        didFail = true;
         setStatus("error");
-        reject(new Error("WebSocket error"));
+        void diagnoseConnectionFailure();
+        if (!didOpen) {
+          reject(new Error("WebSocket error"));
+        }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event) => {
         setIsConnected(false);
         stopMicrophone();
-        setStatus("ready");
         wsRef.current = null;
+        if (!didOpen && !didFail) {
+          didFail = true;
+          setStatus("error");
+          void diagnoseConnectionFailure();
+          reject(new Error(`WebSocket closed (${event.code})`));
+        } else if (!didFail) {
+          setStatus("ready");
+        }
       };
     });
   }, [
@@ -713,9 +755,13 @@ export function useLiveSession({
         appendTranscript("user", trimmed);
       }
 
-      const ws = await ensureSession();
-      const payload: ClientLiveMessage = { type: "text", text: trimmed };
-      ws.send(JSON.stringify(payload));
+      try {
+        const ws = await ensureSession();
+        const payload: ClientLiveMessage = { type: "text", text: trimmed };
+        ws.send(JSON.stringify(payload));
+      } catch {
+        // Error state and message are already surfaced via ensureSession()
+      }
     },
     [appendTranscript, ensureSession, finalizeActiveTranscripts]
   );

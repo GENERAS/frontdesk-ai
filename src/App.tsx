@@ -16,6 +16,7 @@ import {
   captureVideoFrameAsJpeg,
   compressImageFileToJpeg,
 } from "./utils/screenCapture";
+import { getApiUrl } from "./utils/backendUrl";
 
 const DEFAULT_FACE_ID = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
 
@@ -82,8 +83,11 @@ export default function App() {
   }, [dataSaver]);
 
   useEffect(() => {
-    fetch("/api/config/status")
-      .then((res) => res.json())
+    fetch(getApiUrl("/api/config/status"))
+      .then((res) => {
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return res.json();
+      })
       .then((status: ServerConfigStatus) => {
         setConfigStatus(status);
         if (status.defaultSimliFaceId) {
@@ -155,13 +159,16 @@ export default function App() {
     if (!videoEl || videoEl.videoWidth === 0) return;
 
     hasGreetedThisCallRef.current = true;
-    await live.ensureSession();
-
-    const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
-    if (captured?.base64) {
-      live.sendVideoFrame(captured.base64);
+    try {
+      await live.ensureSession();
+      const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
+      if (captured?.base64) {
+        live.sendVideoFrame(captured.base64);
+      }
+      await live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
+    } catch {
+      // Connection error already surfaced via live.errorMessage
     }
-    await live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
   }, [live]);
 
   // Continuous 1 FPS JPEG streaming whenever Webcam or Shared Screen is active
@@ -209,7 +216,10 @@ export default function App() {
     hasGreetedThisCallRef.current = false;
     setScreenBlockedBanner(false);
 
-    const sessionPromise = live.ensureSession();
+    const sessionPromise = live.ensureSession().then(
+      () => true,
+      () => false
+    );
 
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
@@ -232,7 +242,9 @@ export default function App() {
         void pipVideoRef.current.play().catch(() => undefined);
       }
 
-      await sessionPromise;
+      const sessionReady = await sessionPromise;
+      if (!sessionReady) return;
+
       await live.startMicrophone(mediaStream);
 
       // Fallback timer in case onLoadedData fired before session resolved
@@ -253,7 +265,9 @@ export default function App() {
       // Webcam blocked or unavailable: still try audio-only mic + greet warmly
       setIsCameraOn(false);
       setActiveFeed("off");
-      await sessionPromise;
+      const sessionReady = await sessionPromise;
+      if (!sessionReady) return;
+
       await live.startMicrophone();
       if (!hasGreetedThisCallRef.current) {
         hasGreetedThisCallRef.current = true;
