@@ -6,6 +6,8 @@
 export interface FrameCaptureResult {
   base64: string;
   signature: string;
+  avgLuma: number;
+  isLowLight: boolean;
 }
 
 let cachedFrameCanvas: HTMLCanvasElement | null = null;
@@ -38,7 +40,7 @@ export function captureVideoFrameAsJpeg(
 
   ctx.drawImage(video, 0, 0, width, height);
 
-  // Sample a tiny signature to detect whether the screen/camera view actually changed
+  // Sample a tiny signature & average brightness on the 16x9 thumbnail
   if (!cachedSigCanvas) {
     cachedSigCanvas = document.createElement("canvas");
     cachedSigCanvas.width = 16;
@@ -46,14 +48,25 @@ export function captureVideoFrameAsJpeg(
   }
   const sigCtx = cachedSigCanvas.getContext("2d", { willReadFrequently: true });
   let signature = "";
+  let avgLuma = 128;
   if (sigCtx) {
     sigCtx.drawImage(cachedFrameCanvas, 0, 0, 16, 9);
     const data = sigCtx.getImageData(0, 0, 16, 9).data;
     const buckets: number[] = [];
+    let lumaSum = 0;
+    let lumaCount = 0;
     for (let i = 0; i < data.length; i += 16) {
-      buckets.push(Math.round((data[i] + data[i + 1] + data[i + 2]) / 48));
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      lumaSum += 0.299 * r + 0.587 * g + 0.114 * b;
+      lumaCount += 1;
+      buckets.push(Math.round((r + g + b) / 48));
     }
     signature = buckets.join(",");
+    if (lumaCount > 0) {
+      avgLuma = Math.round(lumaSum / lumaCount);
+    }
   }
 
   const quality =
@@ -66,7 +79,12 @@ export function captureVideoFrameAsJpeg(
         : 0.64;
   const dataUrl = cachedFrameCanvas.toDataURL("image/jpeg", quality);
   const base64 = dataUrl.split(",")[1] || "";
-  return { base64, signature };
+  return {
+    base64,
+    signature,
+    avgLuma,
+    isLowLight: sourceKind === "webcam" && avgLuma < 45,
+  };
 }
 
 export async function compressImageFileToJpeg(

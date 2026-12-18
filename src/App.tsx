@@ -49,8 +49,69 @@ import {
 } from "./utils/screenCapture";
 import { getApiUrl } from "./utils/backendUrl";
 
-const PROACTIVE_GREETING_INSTRUCTION =
-  "You just connected to a live video call. Look at the first video frame right now, greet the user warmly like a friend in 1 to 2 ultra-short sentences (under 15 words each), comment playfully on what you see, and ask one quick question.";
+function buildSmartOpeningCue(options: {
+  sourceKind: "webcam" | "screen" | "audio";
+  isLowLight: boolean;
+  latestSavedTask: SavedTaskRecord | null;
+  latestDocument: DocumentAnalysisResult | null;
+  mission: MissionId;
+}): string {
+  const { sourceKind, isLowLight, latestSavedTask, latestDocument, mission } =
+    options;
+
+  const unfinishedTask =
+    latestSavedTask && latestSavedTask.status === "in_progress"
+      ? latestSavedTask
+      : null;
+  const nextTaskStep = unfinishedTask
+    ? unfinishedTask.steps.find((s) => s.status === "active") ??
+      unfinishedTask.steps.find((s) => s.status === "pending")
+    : null;
+
+  const baseRules =
+    "You just connected to a live video call. Lead immediately like a real friend sitting beside the user — NEVER ask a generic 'How can I help you today?'. Keep it to 1 to 2 ultra-short spoken sentences (under 12 words each) in the user's selected language.";
+
+  if (unfinishedTask && nextTaskStep) {
+    const lightNote =
+      sourceKind === "webcam" && isLowLight
+        ? " Also casually note their room looks a bit dark."
+        : "";
+    return `${baseRules} Pick up right where they left off: warmly ask if their saved task "${unfinishedTask.title}" (next step: "${nextTaskStep.label}") worked out or if they want to jump back in right now.${lightNote}`;
+  }
+
+  if (latestDocument && sourceKind !== "screen") {
+    const firstNote =
+      latestDocument.warnings[0] ||
+      latestDocument.recommended[0] ||
+      latestDocument.spokenSummary;
+    return `${baseRules} Reference the document they just analyzed ("${latestDocument.title}") and lead with the single most important takeaway (${firstNote.slice(0, 120)}). Ask if they want to go step by step.`;
+  }
+
+  if (sourceKind === "screen") {
+    return `${baseRules} Look at the shared screen right now, name what is open in a few words, and give ONE clear first action or click immediately.`;
+  }
+
+  if (sourceKind === "audio") {
+    return `${baseRules} Their camera is off/unavailable — mention that casually (totally fine, you're listening) and offer one easy concrete way to start: either tell you what they're stuck on or share their screen.`;
+  }
+
+  if (isLowLight) {
+    return `${baseRules} The camera frame is very dark/silhouette-like. Acknowledge that warmly and playfully once ('Kind of dark on your side — totally fine, I'm listening'), then offer one easy starting move (show a screen/document or just say what's stressing them).`;
+  }
+
+  const missionHook =
+    mission === "scam"
+      ? "Ask them to hold up the suspicious message or payment request so you can check it right now."
+      : mission === "read"
+        ? "Tell them to hold the paper, receipt, or form steady so you can read the key takeaway right away."
+        : mission === "interview"
+          ? "Jump right into interview mode warmly with one quick opener question."
+          : mission === "teach"
+            ? "Ask what one topic they want to knock out together on the board."
+            : "React warmly to what you visibly see on camera, then jump right in with one concrete, low-effort hook (like tackling a form, checking a message, or sorting what's in front of them).";
+
+  return `${baseRules} ${missionHook}`;
+}
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>("copilot");
@@ -115,6 +176,11 @@ export default function App() {
   const cameraFacingRef = useRef(cameraFacing);
   const privacyBlurRef = useRef(privacyBlur);
   const dataSaverRef = useRef(dataSaver);
+  const savedTasksRef = useRef(savedTasks);
+  const documentResultRef = useRef(documentResult);
+  const missionRef = useRef(mission);
+  const proactivityRef = useRef(accessibilityPrefs.proactivity);
+  const lowLightNoticedRef = useRef(false);
 
   useEffect(() => {
     isCallActiveRef.current = isCallActive;
@@ -134,6 +200,18 @@ export default function App() {
   useEffect(() => {
     dataSaverRef.current = dataSaver;
   }, [dataSaver]);
+  useEffect(() => {
+    savedTasksRef.current = savedTasks;
+  }, [savedTasks]);
+  useEffect(() => {
+    documentResultRef.current = documentResult;
+  }, [documentResult]);
+  useEffect(() => {
+    missionRef.current = mission;
+  }, [mission]);
+  useEffect(() => {
+    proactivityRef.current = accessibilityPrefs.proactivity;
+  }, [accessibilityPrefs.proactivity]);
 
   const loadConfigStatus = useCallback(() => {
     fetch(getApiUrl("/api/config/status"), { cache: "no-store" })
@@ -229,8 +307,18 @@ export default function App() {
         live.sendVideoFrame(captured.base64);
         lastFrameSigRef.current = captured.signature;
         lastFrameSentAtRef.current = Date.now();
+        if (captured.isLowLight) {
+          lowLightNoticedRef.current = true;
+        }
       }
-      await live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
+      const openingCue = buildSmartOpeningCue({
+        sourceKind,
+        isLowLight: Boolean(captured?.isLowLight),
+        latestSavedTask: savedTasksRef.current[0] ?? null,
+        latestDocument: documentResultRef.current,
+        mission: missionRef.current,
+      });
+      await live.sendTextPrompt(openingCue, false);
     } catch {
       // Connection error already surfaced via live.errorMessage
     }
@@ -267,6 +355,18 @@ export default function App() {
       lastFrameSigRef.current = captured.signature;
       lastFrameSentAtRef.current = now;
       live.sendVideoFrame(captured.base64);
+      if (
+        sourceKind === "webcam" &&
+        captured.isLowLight &&
+        !lowLightNoticedRef.current &&
+        hasGreetedThisCallRef.current &&
+        proactivityRef.current !== "quiet"
+      ) {
+        lowLightNoticedRef.current = true;
+        live.sendSilentCue(
+          "[LIVE PRESENCE CUE]: The user's webcam just went very dark or backlit. Mention it warmly once in under 9 words (e.g. 'Pretty dark on your side — I am still listening')."
+        );
+      }
     }, 1000);
 
     return () => window.clearInterval(timer);
@@ -295,6 +395,7 @@ export default function App() {
     setIsCallActive(true);
     isCallActiveRef.current = true;
     hasGreetedThisCallRef.current = false;
+    lowLightNoticedRef.current = false;
     setScreenBlockedBanner(false);
 
     if (!dataSaverRef.current && apiSettings.enableSimliAvatar) {
@@ -346,14 +447,20 @@ export default function App() {
           } else {
             hasGreetedThisCallRef.current = true;
             void live.sendTextPrompt(
-              "You have just connected to a live video call with the user. Greet them warmly as FrontDesk in their selected language and ask how you can help today.",
+              buildSmartOpeningCue({
+                sourceKind: "audio",
+                isLowLight: false,
+                latestSavedTask: savedTasksRef.current[0] ?? null,
+                latestDocument: documentResultRef.current,
+                mission: missionRef.current,
+              }),
               false
             );
           }
         }
       }, 180);
     } catch {
-      // Webcam blocked or unavailable: still try audio-only mic + greet warmly
+      // Webcam blocked or unavailable: still try audio-only mic + smart task-led opener
       setIsCameraOn(false);
       setActiveFeed("off");
       const sessionReady = await sessionPromise;
@@ -366,7 +473,13 @@ export default function App() {
           await simli.waitUntilReady(1800);
         }
         await live.sendTextPrompt(
-          "You have just connected to a live video call with the user (their camera is currently unavailable). Greet them warmly as FrontDesk in their selected language and offer help with their screen or a lesson.",
+          buildSmartOpeningCue({
+            sourceKind: "audio",
+            isLowLight: false,
+            latestSavedTask: savedTasksRef.current[0] ?? null,
+            latestDocument: documentResultRef.current,
+            mission: missionRef.current,
+          }),
           false
         );
       }
@@ -400,6 +513,11 @@ export default function App() {
       stopWebcamTracks();
       if (activeFeed === "webcam") {
         setActiveFeed("off");
+      }
+      if (isCallActiveRef.current && proactivityRef.current !== "quiet") {
+        live.sendSilentCue(
+          "[LIVE PRESENCE CUE]: The user just turned their camera off mid-call. Acknowledge warmly in under 8 words that it's totally fine and you are still listening."
+        );
       }
       return;
     }
@@ -506,6 +624,11 @@ export default function App() {
       stopScreenTracks();
       setPrivacyBlur(false);
       setActiveFeed(isCameraOn && webcamStreamRef.current ? "webcam" : "off");
+      if (isCallActiveRef.current && proactivityRef.current !== "quiet") {
+        live.sendSilentCue(
+          "[LIVE PRESENCE CUE]: The user just stopped sharing their screen. React in under 9 words and ask if that step worked or what's next."
+        );
+      }
       return;
     }
 
@@ -538,6 +661,11 @@ export default function App() {
           setActiveFeed(
             isCameraOnRef.current && webcamStreamRef.current ? "webcam" : "off"
           );
+          if (isCallActiveRef.current && proactivityRef.current !== "quiet") {
+            live.sendSilentCue(
+              "[LIVE PRESENCE CUE]: The user's screen share just ended. React briefly in under 9 words and ask if they finished or want another step."
+            );
+          }
         };
       }
 
@@ -564,10 +692,19 @@ export default function App() {
             lastFrameSentAtRef.current = Date.now();
             if (!hasGreetedThisCallRef.current) {
               hasGreetedThisCallRef.current = true;
-              void live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
+              void live.sendTextPrompt(
+                buildSmartOpeningCue({
+                  sourceKind: "screen",
+                  isLowLight: false,
+                  latestSavedTask: savedTasksRef.current[0] ?? null,
+                  latestDocument: documentResultRef.current,
+                  mission: missionRef.current,
+                }),
+                false
+              );
             } else {
               void live.sendTextPrompt(
-                "I just started sharing my screen. Look at what is open on my screen, describe it briefly, and give me ONE clear step at a time.",
+                "I just started sharing my screen. Look at what is open on my screen, name it briefly, and give me ONE clear first action or click immediately.",
                 false
               );
             }

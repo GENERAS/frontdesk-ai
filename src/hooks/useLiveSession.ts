@@ -115,6 +115,9 @@ export function useLiveSession({
   const lastMicroAckAtRef = useRef<number>(0);
   const nodTimerRef = useRef<number | null>(null);
   const ackTextTimerRef = useRef<number | null>(null);
+  const lastAssistantTurnEndedAtRef = useRef<number>(0);
+  const silenceCheckCountRef = useRef<number>(0);
+  const hasAssistantSpokenRef = useRef<boolean>(false);
 
   const callbacksRef = useRef({
     onStartSimli,
@@ -796,9 +799,12 @@ export function useLiveSession({
               break;
             case "inputTranscript":
               appendTranscript("user", msg.text);
+              silenceCheckCountRef.current = 0;
+              lastSpeechAtRef.current = Date.now();
               break;
             case "outputTranscript":
               appendTranscript("assistant", msg.text);
+              hasAssistantSpokenRef.current = true;
               if (languageRef.current === "rw" && !isIjwiDisabledForCurrentKey()) {
                 rwTextBufferRef.current += msg.text;
                 flushReadyRwSentences(false);
@@ -809,6 +815,7 @@ export function useLiveSession({
               rwTextBufferRef.current = "";
               rwFallbackAudioQueueRef.current = [];
               rwTurnFailedRef.current = false;
+              silenceCheckCountRef.current = 0;
               playerRef.current?.interrupt();
               callbacksRef.current.onClearSimliBuffer();
               finalizeActiveTranscripts();
@@ -816,6 +823,7 @@ export function useLiveSession({
               break;
             case "turnComplete":
               finalizeActiveTranscripts();
+              lastAssistantTurnEndedAtRef.current = Date.now();
               if (languageRef.current === "rw") {
                 flushReadyRwSentences(true);
                 rwPlaybackChainRef.current = rwPlaybackChainRef.current.then(() => {
@@ -891,6 +899,9 @@ export function useLiveSession({
     abortPendingIjwiRequests();
     rwTextBufferRef.current = "";
     rwFallbackAudioQueueRef.current = [];
+    hasAssistantSpokenRef.current = false;
+    silenceCheckCountRef.current = 0;
+    lastAssistantTurnEndedAtRef.current = 0;
     playerRef.current?.interrupt();
     callbacksRef.current.onClearSimliBuffer();
     if (wsRef.current) {
@@ -951,6 +962,8 @@ export function useLiveSession({
         appendTranscript("user", trimmed);
       }
 
+      silenceCheckCountRef.current = 0;
+      lastSpeechAtRef.current = Date.now();
       try {
         const ws = await ensureSession();
         const payload: ClientLiveMessage = { type: "text", text: trimmed };
@@ -962,6 +975,15 @@ export function useLiveSession({
     [appendTranscript, ensureSession, finalizeActiveTranscripts]
   );
 
+  const sendSilentCue = useCallback((cueText: string) => {
+    const trimmed = cueText.trim();
+    if (!trimmed) return;
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      const payload: ClientLiveMessage = { type: "text", text: trimmed };
+      wsRef.current.send(JSON.stringify(payload));
+    }
+  }, []);
+
   const sendVideoFrame = useCallback((base64Jpeg: string) => {
     if (!base64Jpeg) return;
     if (wsRef.current?.readyState === WebSocket.OPEN) {
@@ -969,6 +991,39 @@ export function useLiveSession({
       wsRef.current.send(JSON.stringify(payload));
     }
   }, []);
+
+  // Gentle Nuance-style silence patience check-ins (max 2 per quiet stretch, never in Quiet mode)
+  useEffect(() => {
+    if (!isConnected || !isMicActive || proactivity === "quiet") return;
+    const timer = window.setInterval(() => {
+      if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+      if (!hasAssistantSpokenRef.current) return;
+      if (userIsSpeakingRef.current) return;
+      if (statusRef.current !== "listening") return;
+      if (playerRef.current?.isPlaying()) return;
+      if (silenceCheckCountRef.current >= 2) return;
+
+      const lastActivity = Math.max(
+        lastAssistantTurnEndedAtRef.current,
+        lastSpeechAtRef.current
+      );
+      if (!lastActivity) return;
+      const idleMs = Date.now() - lastActivity;
+
+      if (silenceCheckCountRef.current === 0 && idleMs >= 10_000) {
+        silenceCheckCountRef.current = 1;
+        sendSilentCue(
+          "[LIVE PRESENCE CUE]: The user has been quiet for 10 seconds after you spoke. Give ONE ultra-short, calm, friendly reassurance in their language (under 8 words), like 'Take your time, no rush' or 'Want to try a simpler step?'. Do NOT repeat your previous sentence."
+        );
+      } else if (silenceCheckCountRef.current === 1 && idleMs >= 26_000) {
+        silenceCheckCountRef.current = 2;
+        sendSilentCue(
+          "[LIVE PRESENCE CUE]: The user is still quiet. Say ONE super-short warm line (under 7 words) like 'I am right here whenever you are ready', then wait silently."
+        );
+      }
+    }, 2000);
+    return () => window.clearInterval(timer);
+  }, [isConnected, isMicActive, proactivity, sendSilentCue]);
 
   const clearTranscripts = useCallback(() => {
     setTranscripts([]);
@@ -1045,6 +1100,7 @@ export function useLiveSession({
     startMicrophone,
     stopMicrophone,
     sendTextPrompt,
+    sendSilentCue,
     sendVideoFrame,
     clearTranscripts,
     clearError: () => setErrorMessage(null),
