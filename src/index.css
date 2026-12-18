@@ -80,3 +80,34 @@
     animation: none;
   }
 }
+
+.a11y-reduced-motion .presenter-breathe,
+.a11y-reduced-motion .presenter-nod,
+.a11y-reduced-motion .voice-bar-animate {
+  animation: none !important;
+  transition: none !important;
+}
+
+.a11y-large-text {
+  font-size: 115%;
+}
+
+.a11y-large-controls button:not(.no-scale),
+.a11y-large-controls a[role="button"] {
+  min-height: 48px;
+}
+
+.a11y-high-contrast {
+  filter: contrast(1.18);
+}
+
+.a11y-high-contrast aside,
+.a11y-high-contrast [role="dialog"] > div {
+  border-color: #0f172a;
+}
+
+:focus-visible {
+  outline: 2px solid #0f766e;
+  outline-offset: 2px;
+}
+

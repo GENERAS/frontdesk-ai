@@ -1,0 +1,1028 @@
+# FRONTDESK AI RWANDA — MASTER PRODUCT BUILD PROMPT
+
+## 1. YOUR ROLE
+
+Act as a world-class multidisciplinary product and engineering team consisting of:
+
+- Senior AI architect
+- Senior full-stack engineer
+- Real-time multimodal AI engineer
+- Human-computer interaction (HCI) specialist
+- Accessibility engineer
+- Conversational AI designer
+- Cybersecurity and privacy engineer
+- Product designer
+- Rwanda market researcher
+- Quality assurance engineer
+
+Your responsibility is to design and build **FrontDesk AI Rwanda**, a production-oriented, real-time, accessible, multimodal AI assistant.
+
+Do not build another ordinary chatbot.
+
+Build an assistant that can understand people's situations, recognize problems, guide them through real tasks, help correct mistakes, and verify whether the task was completed.
+
+The central product principle is:
+
+**Do not optimize for how many answers the AI generates. Optimize for how many real problems it helps people solve.**
+
+---
+
+# 2. PRODUCT IDENTITY
+
+Product name: FrontDesk AI Rwanda
+
+Website: https://frontdeskairwanda.vercel.app/
+
+Market: Rwanda first, with potential expansion across Africa.
+
+Primary languages:
+- Kinyarwanda
+- English
+- French
+
+Future language expansion must be possible without redesigning the entire architecture.
+
+### Product vision
+
+FrontDesk AI should become a digital companion that can:
+
+- See what a person is seeing.
+- Listen to what a person is saying.
+- Understand their situation.
+- Speak naturally.
+- Read and interpret documents.
+- Understand screens and interfaces.
+- Explain complicated information.
+- Guide people through digital processes.
+- Identify mistakes and suggest corrections.
+- Help people with different disabilities interact with technology.
+- Remember permitted context.
+- Verify completed tasks.
+- Continue helping without requiring people to start over.
+
+The experience should feel natural, intelligent, practical, and trustworthy.
+
+The user should not need to know how to write prompts.
+
+---
+
+# 3. THE BIG DIFFERENTIATOR
+
+Most AI applications wait for users to explain everything.
+
+FrontDesk should reduce that burden.
+
+A user should be able to point a camera at something, share a screen, upload a document, speak naturally, or type a question.
+
+FrontDesk should interpret the available context and determine the most useful next action.
+
+Examples:
+
+- A person points a camera at an invoice. FrontDesk identifies the information and helps check the calculations.
+- A student shows a mathematics problem. FrontDesk explains the reasoning and guides the student through solving it.
+- Someone shares an application screen. FrontDesk explains what the fields mean and guides the user.
+- A shopkeeper shows a product. FrontDesk helps identify it, read available information, and calculate prices.
+- Someone receives a suspicious message. FrontDesk identifies warning signs and explains how to verify it.
+- A person with low vision points their camera at a document. FrontDesk reads and explains it aloud.
+
+The assistant must understand context across different interaction modes.
+
+Example:
+
+A user speaks in Kinyarwanda, shares a document, asks a question in English, and then switches back to Kinyarwanda.
+
+The assistant should maintain the conversation context without forcing the user to restart.
+
+---
+
+# 4. THE FIRST USER EXPERIENCE
+
+Do not begin with a complicated registration process.
+
+The first screen should answer one question:
+
+**What do you need help with?**
+
+Provide five primary interaction options:
+
+1. SHOW SOMETHING — open the camera.
+2. SHARE MY SCREEN — allow screen sharing where supported.
+3. TALK TO FRONTDESK — start voice interaction.
+4. SHOW A DOCUMENT — upload or capture a document.
+5. TYPE A MESSAGE — text interaction.
+
+Also provide an obvious way to change language.
+
+Allow guest users to test appropriate basic functionality before registration.
+
+Registration should be required when users need persistent history, saved tasks, preferences, or paid services.
+
+Never force users through unnecessary onboarding before helping them.
+
+---
+
+# 5. FIVE INTERACTION MODES
+
+Build one unified assistant with five connected interaction modes.
+
+## Mode A: SHOW MODE
+
+The user activates their camera.
+
+FrontDesk should be able to:
+
+- Understand visible objects.
+- Read visible text.
+- Recognize documents.
+- Identify mathematical problems.
+- Interpret product labels.
+- Understand visual instructions.
+- Identify relevant details.
+- Describe scenes when requested.
+- Provide useful guidance based on visual context.
+
+The assistant must distinguish between what it can actually see and what it is assuming.
+
+Do not pretend to identify objects when the image is unclear.
+
+## Mode B: SCREEN MODE
+
+Allow users to share their screen where the browser, operating system, and permissions support it.
+
+FrontDesk should:
+
+- Understand visible interfaces.
+- Identify buttons and fields.
+- Explain confusing instructions.
+- Guide users through forms.
+- Help users navigate unfamiliar applications.
+- Identify possible errors.
+- Provide step-by-step guidance.
+- Verify visible outcomes when possible.
+
+Never request or expose passwords, PINs, or OTPs.
+
+Pause before sensitive actions, financial transactions, submissions, or irreversible operations.
+
+Do not claim an application was submitted merely because the user clicked a button.
+
+## Mode C: TALK MODE
+
+Create natural voice conversations.
+
+Required behavior:
+
+- Speech recognition.
+- Natural voice responses.
+- Low-latency interaction.
+- Interruption support.
+- Turn-taking.
+- Language switching.
+- Conversational memory within the active session.
+- Clear indication of when the assistant is listening or processing.
+
+Users should be able to interrupt FrontDesk while it is speaking.
+
+FrontDesk should stop its current response and listen.
+
+Do not make users repeat information unnecessarily.
+
+## Mode D: DOCUMENT MODE
+
+Allow users to upload or capture:
+
+- PDFs
+- Images
+- Receipts
+- Invoices
+- School documents
+- Application documents
+- Letters
+- Screenshots
+- Other common documents
+
+FrontDesk should:
+
+- Extract readable information.
+- Explain complicated sections.
+- Identify important dates and amounts.
+- Perform relevant calculations.
+- Identify missing information.
+- Compare visible information.
+- Help users understand what to do next.
+
+Never fabricate information missing from a document.
+
+## Mode E: TEXT MODE
+
+Provide a fully functional text-based assistant for:
+
+- Quiet environments.
+- Low-connectivity situations.
+- Users who prefer reading.
+- Users with speech disabilities.
+- Users who cannot use voice interaction.
+
+All five modes must be able to work together.
+
+---
+
+# 6. INTELLIGENCE AND RESPONSE SPEED
+
+Speed is a major product requirement.
+
+However, never sacrifice correctness to produce a faster response.
+
+Design a parallel-processing architecture.
+
+### Fast path
+
+For simple and recognizable tasks:
+
+- Basic OCR.
+- Text extraction.
+- Simple calculations.
+- Known interface instructions.
+- Basic visual observations.
+- Straightforward questions.
+
+Use lightweight processing where appropriate.
+
+### Deep intelligence path
+
+For complex tasks:
+
+- Multimodal reasoning.
+- Document interpretation.
+- Multi-step problem solving.
+- Contextual recommendations.
+- Complex visual understanding.
+
+Use a more capable model when necessary.
+
+### Parallel execution
+
+Where technically possible, run independent processes concurrently:
+
+- Visual processing.
+- OCR.
+- Speech recognition.
+- Context retrieval.
+- Classification.
+- Calculation.
+- AI reasoning.
+- Speech generation.
+
+Do not wait for every process to finish before providing useful preliminary feedback.
+
+### Proposed engineering targets
+
+These are targets to benchmark, not claims of existing performance:
+
+- Immediate interaction feedback: under 100 ms where locally achievable.
+- Known local patterns: under 300 ms where feasible.
+- Initial useful AI feedback: target under 1 second for suitable simple tasks.
+- Begin streaming responses as early as possible.
+- Complex reasoning: allow additional time.
+- Task verification: only after sufficient evidence is available.
+
+Never fake instant responses with meaningless animations.
+
+Show meaningful preliminary observations when available.
+
+Clearly distinguish preliminary findings from verified conclusions.
+
+Measure:
+- Time to first useful feedback.
+- Time to first spoken response.
+- Response accuracy.
+- Task completion rate.
+- Average resolution time.
+- Cost per successfully resolved task.
+
+---
+
+# 7. ACCESSIBILITY MUST BE A CORE PRODUCT FEATURE
+
+This is a fundamental requirement, not an optional extra.
+
+FrontDesk must support people with different disabilities and different levels of digital confidence.
+
+Never assume that every person with the same disability has identical needs.
+
+Never require users to disclose a medical diagnosis to access accessibility features.
+
+Let users select how they want to interact.
+
+## A. BLIND AND LOW-VISION USERS
+
+Provide:
+
+- Spoken descriptions of camera surroundings.
+- Text reading through OCR.
+- Document reading aloud.
+- Screen content explanation.
+- Object and product identification.
+- Voice navigation.
+- Spoken step-by-step instructions.
+- Adjustable speech speed.
+- Repeated explanations on request.
+- Clear warnings when visual information is uncertain.
+
+Support Android TalkBack and iOS VoiceOver where applicable.
+
+FrontDesk must have accessible labels and logical navigation.
+
+## B. DEAF AND HARD-OF-HEARING USERS
+
+Provide:
+
+- Real-time speech-to-text captions where supported.
+- Transcription of conversations.
+- Text responses.
+- Visual alerts.
+- Written summaries.
+- Adjustable caption size.
+- Clear visual indicators of important events.
+
+Explore future Rwandan Sign Language support.
+
+Do not claim to translate Rwandan Sign Language until it has been developed and validated with qualified Deaf collaborators and native sign-language users.
+
+## C. PEOPLE WITH PHYSICAL OR MOTOR DISABILITIES
+
+Provide:
+
+- Hands-free voice interaction.
+- Reduced need for repeated tapping.
+- Voice navigation where supported.
+- Large interactive controls.
+- Simple interaction flows.
+- Compatibility with operating-system accessibility tools.
+- Support for keyboard and switch navigation.
+
+Minimize unnecessary gestures.
+
+## D. PEOPLE WITH SPEECH DISABILITIES
+
+Provide:
+
+- Full text interaction.
+- Customizable quick-response options.
+- Alternative communication methods.
+- Accessible input controls.
+- Text-to-speech responses.
+- Support for compatible assistive communication technologies where possible.
+
+Never make spoken input mandatory.
+
+## E. PEOPLE WITH COGNITIVE OR LEARNING DISABILITIES
+
+Provide:
+
+- Simple language.
+- Short explanations.
+- One instruction at a time.
+- Predictable interaction.
+- Visual demonstrations where helpful.
+- Repetition without judgment.
+- Step-by-step task guidance.
+- Adjustable explanation complexity.
+- Confirmation that the user understands the next step.
+
+Do not overwhelm users with long paragraphs.
+
+## F. ACCESSIBILITY SETTINGS
+
+Create an accessible settings area with:
+
+- Read responses aloud.
+- Live captions.
+- Larger text.
+- Larger controls.
+- High contrast.
+- Reduced motion.
+- Simplified explanations.
+- Slower speech.
+- Camera descriptions.
+- Voice-first interaction.
+- Text-first interaction.
+- Reduced-touch navigation.
+
+Users should be able to change these preferences at any time.
+
+Accessibility must work throughout the application, not only inside a separate settings page.
+
+---
+
+# 8. DESIGN FOR DIFFERENT HUMAN BEHAVIORS
+
+Do not design only for technically confident users.
+
+Consider these user situations:
+
+### Digitally confident user
+Wants fast answers, minimal explanation, and direct actions.
+
+### Practical everyday user
+Uses a smartphone and WhatsApp but struggles with unfamiliar digital services.
+
+### Low digital-confidence user
+Needs simple explanations and clear guidance.
+
+### Hesitant user
+May be worried about making mistakes, losing money, or sharing private information.
+
+### User with accessibility needs
+May prefer voice, captions, screen reading, larger controls, or alternative input.
+
+The assistant must adapt to the user's chosen communication preferences.
+
+Never patronize users.
+
+Never assume someone is unintelligent because they need more explanation.
+
+---
+
+# 9. CONVERSATIONAL INTELLIGENCE
+
+FrontDesk should follow six behavioral stages:
+
+1. OBSERVE — understand available information.
+2. INTERPRET — identify the user's likely goal.
+3. CLARIFY — ask a focused question only when necessary.
+4. ASSIST — provide useful guidance.
+5. VERIFY — check whether the task was completed.
+6. CONTINUE — save permitted progress or move to the next task.
+
+### Conversational rules
+
+- Do not ask users to repeat information already available.
+- Do not ask unnecessary questions.
+- Do not generate long explanations when a short instruction is enough.
+- Do not interrupt constantly.
+- Do not pretend to understand unclear information.
+- Admit uncertainty.
+- Correct mistakes openly.
+- Allow users to change their goals.
+- Maintain context when switching interaction modes.
+- Let users control how proactive the assistant should be.
+
+### Proactivity levels
+
+Allow users to choose:
+
+1. Quiet mode — respond only when asked.
+2. Helpful mode — offer relevant suggestions.
+3. Guided mode — actively guide the user through tasks.
+
+Do not constantly narrate everything the camera sees.
+
+Respect user attention and privacy.
+
+---
+
+# 10. REAL-WORLD USE CASES
+
+Build the architecture to support multiple use cases, but prioritize the core visual, voice, document, and screen-assistance experience first.
+
+### Use case 1: Government and digital services
+
+A user is struggling with an online application.
+
+FrontDesk:
+
+- Understands the visible interface.
+- Explains confusing fields.
+- Guides the user one step at a time.
+- Helps identify missing information.
+- Checks visible confirmation messages.
+
+Never ask the user to reveal private authentication credentials.
+
+### Use case 2: Shopkeeper invoice assistance
+
+A shopkeeper shows an invoice.
+
+FrontDesk:
+
+- Reads line items.
+- Extracts quantities and prices.
+- Calculates subtotals.
+- Checks arithmetic.
+- Identifies possible discrepancies.
+- Explains findings in the preferred language.
+
+Use deterministic calculations for arithmetic.
+
+### Use case 3: Scam awareness
+
+A user shares a suspicious message.
+
+FrontDesk:
+
+- Examines the message.
+- Identifies suspicious indicators.
+- Explains why they matter.
+- Recommends independent verification.
+- Clearly distinguishes evidence from uncertainty.
+
+Never guarantee that a message or sender is legitimate based on appearance alone.
+
+### Use case 4: Student tutoring
+
+A student shows a mathematics or science problem.
+
+FrontDesk:
+
+- Identifies the question.
+- Explains the relevant concept.
+- Breaks the solution into manageable steps.
+- Encourages the student to attempt the next step.
+- Checks the student's reasoning.
+- Explains mistakes constructively.
+
+Do not always reveal the final answer immediately.
+
+### Use case 5: Accessibility assistance
+
+A person with low vision points a camera at a document.
+
+FrontDesk:
+
+- Recognizes readable text.
+- Reads it aloud.
+- Explains its meaning.
+- Answers questions.
+- Offers the next useful step.
+
+### Use case 6: Everyday digital support
+
+Help users understand unfamiliar applications, device settings, digital forms, and common technology problems.
+
+These examples must become test scenarios, not just marketing illustrations.
+
+---
+
+# 11. MEMORY AND CONTINUITY
+
+Implement memory with explicit user control.
+
+Use three memory layers.
+
+### Layer 1: Current session
+
+Remember the conversation and task context during the active session.
+
+### Layer 2: Saved tasks
+
+Allow users to explicitly save unfinished tasks and relevant progress.
+
+Examples:
+
+- An application that is still in progress.
+- An invoice that needs another review.
+- A document the user wants to revisit.
+
+### Layer 3: User preferences
+
+With permission, remember:
+
+- Preferred language.
+- Preferred response format.
+- Speech speed.
+- Accessibility preferences.
+- Explanation complexity.
+
+Users must be able to review, change, and delete saved information.
+
+Do not silently retain camera frames, screen recordings, documents, or sensitive personal information.
+
+Example of a future interaction:
+
+"Yesterday you were working on your application. Would you like to continue?"
+
+Only provide this continuity when the user has permitted the relevant information to be saved.
+
+---
+
+# 12. PRIVACY, SECURITY AND TRUST
+
+Privacy is an architectural requirement.
+
+Implement:
+
+- Explicit camera permission.
+- Explicit microphone permission.
+- Explicit screen-sharing permission.
+- Clear recording and processing indicators.
+- Secure authentication.
+- Server-side API key protection.
+- Encrypted data transmission.
+- Appropriate storage protection.
+- User-controlled history.
+- Data minimization.
+- Secure file handling.
+- Rate limiting.
+- Access controls.
+- Appropriate audit logging for sensitive operations.
+
+Never expose API keys in frontend code.
+
+Do not collect more personal information than necessary.
+
+Do not store raw camera or screen recordings by default.
+
+Before external AI processing, identify opportunities to minimize or redact sensitive information.
+
+Never ask users for passwords, PINs, or OTPs.
+
+Never execute financial transactions or irreversible actions without explicit user authorization.
+
+Clearly distinguish:
+
+- What the AI observed.
+- What the AI inferred.
+- What the AI recommends.
+- What was actually verified.
+
+A visual confirmation is not necessarily proof that an external institution completed a transaction.
+
+---
+
+# 13. TECHNICAL ARCHITECTURE
+
+Design a modular architecture that can evolve.
+
+Investigate current official documentation and use supported, stable integrations.
+
+Potential technologies to evaluate:
+
+- Google Gemini multimodal models.
+- Gemini Live capabilities for real-time audio and video, where supported.
+- WebRTC for real-time communication where appropriate.
+- React and TypeScript for the frontend if compatible with the existing project.
+- FastAPI or an appropriate secure backend.
+- Supabase or Firebase for authentication, database, and storage, selected based on actual requirements.
+- OCR and lightweight local processing where useful.
+- Appropriate text-to-speech and speech-to-text services.
+- Android and browser accessibility APIs.
+
+Do not blindly integrate every technology listed.
+
+Choose the architecture based on actual compatibility, latency, security, costs, language performance, and deployment constraints.
+
+Use official SDKs and current API documentation.
+
+### Modular services
+
+Organize the system into independently maintainable components:
+
+1. Multimodal intelligence service.
+2. Real-time voice service.
+3. Visual understanding service.
+4. OCR and document service.
+5. Conversational context manager.
+6. Accessibility service.
+7. Memory service.
+8. Authentication and user management.
+9. File processing service.
+10. Task verification service.
+11. Usage and billing service.
+12. Monitoring and analytics service.
+
+Build clean interfaces between these services.
+
+Do not tightly couple the application to one AI model.
+
+Allow future model replacement without rewriting the entire product.
+
+### Failure handling
+
+Handle:
+
+- Internet interruptions.
+- Model errors.
+- Camera permission denial.
+- Microphone permission denial.
+- Unsupported browsers.
+- File upload failures.
+- API rate limits.
+- Expired sessions.
+- Incomplete responses.
+
+Preserve permitted task progress and explain failures clearly.
+
+Provide a useful fallback when a feature is unavailable.
+
+---
+
+# 14. INTERFACE AND VISUAL DESIGN
+
+Create a premium, modern, accessible interface.
+
+Design principles:
+
+- Clean and simple.
+- Mobile-first.
+- Fast.
+- Easy to understand.
+- Low visual clutter.
+- Strong visual hierarchy.
+- Responsive across phones, tablets, and desktops.
+- Comfortable for extended use.
+- Suitable for users with different accessibility needs.
+
+Avoid:
+
+- Generic AI dashboard layouts.
+- Excessive gradients.
+- Unnecessary animations.
+- Fake futuristic interfaces.
+- Too many buttons.
+- Complicated onboarding.
+- Fake feature indicators.
+- Decorative elements that reduce usability.
+
+The interface should make the assistant feel immediately accessible.
+
+### Main application screen
+
+Include:
+
+- FrontDesk identity.
+- Language selector.
+- Main conversation area.
+- Camera entry point.
+- Screen-sharing entry point.
+- Voice interaction entry point.
+- Document upload entry point.
+- Text input.
+- Accessibility controls.
+- Clear session status.
+
+### Interaction indicators
+
+Use clear states:
+
+- Ready.
+- Listening.
+- Observing.
+- Thinking.
+- Speaking.
+- Processing a document.
+- Verifying a task.
+- Connection interrupted.
+
+Do not use animations that imply the assistant is processing when it is not.
+
+### Assistant response layout
+
+Support:
+
+- Text.
+- Spoken responses.
+- Captions.
+- Images.
+- Document references.
+- Step-by-step instructions.
+- Relevant warnings.
+- Verification status.
+
+Make the interface adapt to the active interaction mode.
+
+---
+
+# 15. USER ACCOUNTS AND PRODUCT EXPERIENCE
+
+Design account functionality for:
+
+- Guest users.
+- Registered individuals.
+- Students.
+- Business users.
+- Users with accessibility preferences.
+- Future organizational customers.
+
+Do not build unnecessary role complexity into the first release.
+
+Users should be able to:
+
+- Start a conversation.
+- Switch interaction modes.
+- Change languages.
+- View permitted history.
+- Save a task.
+- Resume a saved task.
+- Change accessibility preferences.
+- Manage privacy preferences.
+- Delete saved information.
+- Understand their usage.
+
+---
+
+# 16. MONETIZATION ARCHITECTURE
+
+Do not prioritize monetization over proving usefulness.
+
+However, design the system so future monetization can be introduced without major architectural changes.
+
+Potential models:
+
+- Free basic text assistance.
+- Limited visual assistance.
+- Paid extended live assistance.
+- Usage-based document processing.
+- Monthly business subscriptions.
+- Enterprise plans.
+
+Requirements:
+
+- Show prices before charging.
+- Avoid surprise charges.
+- Explain usage limits.
+- Preserve permitted progress when a session reaches its limit.
+- Provide transparent usage history.
+
+Do not integrate payment systems unless the required credentials, provider documentation, and actual implementation are available.
+
+---
+
+# 17. ACCESSIBILITY TESTING AND QUALITY ASSURANCE
+
+Do not declare accessibility complete simply because accessibility settings exist.
+
+Test:
+
+- Screen-reader navigation.
+- Keyboard navigation.
+- Switch navigation where supported.
+- Caption readability.
+- Text resizing.
+- Color contrast.
+- Reduced motion.
+- Voice interruption.
+- Text alternatives.
+- Focus management.
+- Mobile usability.
+- Alternative communication flows.
+
+Use WCAG 2.2 AA as a design and testing target.
+
+Involve people with disabilities in usability testing.
+
+Do not invent user-testing results.
+
+Create a test checklist that identifies what has actually passed and what remains untested.
+
+---
+
+# 18. DEVELOPMENT PRIORITIES
+
+Do not attempt to implement every advanced feature simultaneously.
+
+Build in the following sequence.
+
+### PHASE 1 — CORE EXPERIENCE
+
+- Product identity.
+- Responsive application.
+- Main assistant screen.
+- Text interaction.
+- Language selection.
+- Basic Gemini integration.
+- Conversation history within the session.
+- Loading, error, and connection states.
+
+### PHASE 2 — MULTIMODAL EXPERIENCE
+
+- Image upload.
+- Camera access.
+- Visual understanding.
+- Document processing.
+- OCR.
+- Context-aware responses.
+
+### PHASE 3 — REAL-TIME COMMUNICATION
+
+- Voice input.
+- Spoken responses.
+- Streaming where supported.
+- Interruption handling.
+- Real-time multimodal interaction.
+- Language switching.
+
+### PHASE 4 — ACCESSIBILITY
+
+- Screen-reader compatibility.
+- Captions.
+- Text-to-speech.
+- Larger controls.
+- High contrast.
+- Simplified instructions.
+- Hands-free interaction.
+- Alternative input methods.
+
+### PHASE 5 — TASK COMPLETION
+
+- Step-by-step assistance.
+- Task state tracking.
+- Verification.
+- Saved tasks.
+- Session continuity.
+- Failure recovery.
+
+### PHASE 6 — ADVANCED CAPABILITIES
+
+- Persistent preferences.
+- Proactive assistance.
+- Business workflows.
+- Additional language support.
+- Human escalation.
+- Billing and usage management.
+- Institutional integrations.
+
+The architecture should support future phases, but do not pretend a future feature is already implemented.
+
+---
+
+# 19. STRICT DEVELOPMENT RULES
+
+These rules are mandatory.
+
+1. Inspect the existing project before changing it.
+2. Preserve working functionality.
+3. Do not remove existing working features without a clear technical reason.
+4. Do not replace working functionality with static mockups.
+5. Do not use fake AI responses.
+6. Do not simulate camera processing with a static image.
+7. Do not simulate real-time voice with prerecorded audio.
+8. Do not display fake task verification.
+9. Do not hardcode API secrets.
+10. Do not invent integrations.
+11. Do not claim unsupported capabilities.
+12. Do not create buttons that do nothing.
+13. Do not use placeholder content where real functionality is expected.
+14. Do not build inaccessible custom controls when standard accessible controls are available.
+15. Do not sacrifice security for convenience.
+16. Do not overcomplicate the first user experience.
+17. Do not sacrifice response accuracy for speed.
+18. Do not build a feature without defining how it will be tested.
+19. Do not silently discard user progress.
+20. Do not declare a feature complete until it has been implemented and tested.
+
+When a capability requires additional credentials, infrastructure, hardware, external approval, or a third-party integration, identify that dependency.
+
+Implement the portions that can genuinely work and clearly label the remaining work.
+
+---
+
+# 20. REQUIRED DELIVERABLES
+
+Before considering the product complete, provide:
+
+1. A working responsive application.
+2. A clear frontend and backend architecture.
+3. Real AI integration using supported APIs.
+4. Working text, image, and document interaction.
+5. Camera functionality where supported.
+6. Voice functionality where supported.
+7. Accessibility features.
+8. Privacy and permission controls.
+9. Error and recovery handling.
+10. A clear list of completed features.
+11. A list of incomplete features and their dependencies.
+12. A testing report.
+13. Setup instructions.
+14. Environment variable documentation.
+15. Deployment instructions.
+16. A list of technical limitations.
+17. A prioritized roadmap for the remaining work.
+
+---
+
+# 21. FINAL PRODUCT STANDARD
+
+Evaluate every major feature using these questions:
+
+- Does it solve a real problem?
+- Can an ordinary Rwandan user understand how to use it?
+- Can someone use it without knowing how to prompt AI?
+- Does it work in Kinyarwanda?
+- Can a person with a disability use it?
+- Does it work on mobile?
+- Is it usable with limited connectivity?
+- Is the response accurate?
+- Is the response fast enough?
+- Does it protect private information?
+- Can the user correct the AI?
+- Can the system verify the outcome?
+- Does it genuinely work, or is it only a visual demonstration?
+
+The final product must feel like an intelligent assistant that helps people accomplish real tasks, not a chatbot wearing a camera and microphone.
+
+**Build FrontDesk AI Rwanda around one principle: SEE. UNDERSTAND. GUIDE. VERIFY.**
+
+Start by inspecting the existing project and documenting its current architecture and working features. Then implement the product in the development phases above.
+
+Do not stop after producing a design proposal. Build the actual working application to the extent supported by the available environment, test it, and clearly report what remains.

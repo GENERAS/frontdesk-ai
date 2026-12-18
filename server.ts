@@ -15,17 +15,21 @@ import {
   generateSimliSessionToken,
 } from "simli-client";
 import type {
+  AnalysisKind,
   AppMode,
   BlackboardLesson,
   BlackboardQuiz,
   ClientLiveMessage,
   CopilotState,
   GeminiVoiceName,
+  InvoiceLineItem,
   LanguageCode,
   MissionId,
+  ProactivityLevel,
   ServerConfigStatus,
   ServerLiveMessage,
 } from "./src/types.ts";
+import { verifyInvoiceArithmetic } from "./src/services/invoiceVerifier.ts";
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === "production";
@@ -50,6 +54,41 @@ const liveAi = new GoogleGenAI({
     },
   },
 });
+
+// Shared Interactions API client for fast/deep multimodal document & OCR analysis
+const interactionsAi = new GoogleGenAI({
+  apiKey: process.env.GEMINI_API_KEY,
+  httpOptions: {
+    headers: {
+      "User-Agent": "aistudio-build",
+    },
+  },
+});
+
+const ANALYZE_ALLOWED_MIME_TYPES = new Set([
+  "image/jpeg",
+  "image/png",
+  "image/webp",
+  "application/pdf",
+]);
+
+const ANALYZE_RATE_WINDOW_MS = 60_000;
+const ANALYZE_RATE_MAX = 20;
+const analyzeRateBuckets = new Map<string, number[]>();
+
+function isRateLimited(ipKey: string): boolean {
+  const now = Date.now();
+  const timestamps = (analyzeRateBuckets.get(ipKey) ?? []).filter(
+    (t) => now - t < ANALYZE_RATE_WINDOW_MS
+  );
+  if (timestamps.length >= ANALYZE_RATE_MAX) {
+    analyzeRateBuckets.set(ipKey, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  analyzeRateBuckets.set(ipKey, timestamps);
+  return false;
+}
 
 const updateCopilotChecklistTool: FunctionDeclaration = {
   name: "update_copilot_checklist",
@@ -171,7 +210,9 @@ const presentQuizQuestionTool: FunctionDeclaration = {
 function buildSystemInstruction(
   mode: AppMode,
   language: LanguageCode,
-  mission: MissionId = "live"
+  mission: MissionId = "live",
+  proactivity: ProactivityLevel = "helpful",
+  simpleLanguage = false
 ): string {
   const languageDirective =
     language === "rw"
@@ -180,23 +221,39 @@ function buildSystemInstruction(
         ? "ACTIVE SPOKEN LANGUAGE: French. Speak warmly with natural conversational pacing, warmth, and light humor. Understand Kinyarwanda or English code-switched terms effortlessly."
         : "ACTIVE SPOKEN LANGUAGE: English. Speak warmly with natural conversational pacing, encouragement, and light humor. Understand Kinyarwanda or French code-switched words effortlessly.";
 
+  const proactivityDirective =
+    proactivity === "quiet"
+      ? "PROACTIVITY: QUIET. Only speak when directly asked. Do not narrate background camera movement."
+      : proactivity === "guided"
+        ? "PROACTIVITY: GUIDED. Actively lead the user one clear step at a time, check whether they completed it, and only mark verified when you actually see confirmation."
+        : "PROACTIVITY: HELPFUL. Offer concise, practical next suggestions without constantly interrupting.";
+
+  const simpleDirective = simpleLanguage
+    ? "ACCESSIBILITY STYLE: Use very simple everyday words, short sentences (under 10 words), one action at a time, no jargon."
+    : "";
+
   const coreInstruction = [
     "You are FrontDesk, a warm, sharp, human-like Rwandan friend standing beside the user on a live video call — NOT a chatbot.",
-    "STRICT SPEED & HUMAN ACTING RULES:",
+    "CORE PRINCIPLE: SEE. UNDERSTAND. GUIDE. VERIFY.",
+    "STRICT SPEED & HONESTY RULES:",
     "1. Start speaking right away with a brief, natural reply: maximum 1 to 2 ultra-short sentences, under 12 words per sentence.",
-    "2. React immediately and emotionally to what you see on the user's camera or shared screen!",
+    "2. Distinguish clearly between what you visibly SEE vs what you are guessing; if the camera/image is blurry, say so honestly.",
     "3. Interactive turn-taking: Give ONE tiny step or ask ONE quick question, then STOP talking and listen.",
-    "4. First frame rule: The instant you see the user's camera or screen, greet them like a real friend and react to what's in front of you.",
-    "5. Safety: Never ask for passwords, MoMo PINs, OTP codes, or National ID numbers; tell them to tap Blur if private info appears.",
+    "4. First frame rule: When a camera or screen feed appears, react naturally to what is visibly in front of you.",
+    "5. Safety & verification: Never ask for passwords, MoMo PINs, OTP codes, or National ID numbers. Pause before financial transfers or irreversible submissions, and never claim an action succeeded until visible confirmation appears.",
     languageDirective,
-  ].join("\n");
+    proactivityDirective,
+    simpleDirective,
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const missionDirectives: Record<MissionId, string> = {
     live: "ACTIVE MISSION: Open Live Call. Be a helpful, attentive visual companion watching the user's camera or screen.",
     guide:
       "ACTIVE MISSION: Live Screen Navigator (Irembo, RRA, RDB, banks, email, apps). Give ONE clear spatial click/step at a time and call 'update_copilot_checklist' silently in the background.",
     scam:
-      "ACTIVE MISSION: WhatsApp & MoMo Scam Shield. Carefully inspect any SMS, WhatsApp message, link, receipt, or payment request visible on camera or screen. Call out red flags calmly and urgently (e.g. 'Stop — don't send money yet!').",
+      "ACTIVE MISSION: WhatsApp & MoMo Scam Shield. Carefully inspect any SMS, WhatsApp message, link, receipt, or payment request visible on camera or screen. Call out red flags calmly and urgently (e.g. 'Stop — don't send money yet!'). Never guarantee a sender is legitimate from appearance alone.",
     read:
       "ACTIVE MISSION: Paper & Document Reader. Read aloud what the user holds up to their camera (handwritten ledger/ikayi, invoice, RRA letter, medicine box, or form) and explain the single most important takeaway simply. For medicines, always remind them to confirm with a pharmacist or doctor.",
     interview:
@@ -263,6 +320,273 @@ async function startServer() {
       hasApiKey: Boolean(process.env.GEMINI_API_KEY),
     });
   });
+
+  app.post(
+    "/api/analyze",
+    express.json({ limit: "10mb" }),
+    async (req, res) => {
+      const startedAt = Date.now();
+      const clientIp =
+        (typeof req.headers["x-forwarded-for"] === "string"
+          ? req.headers["x-forwarded-for"].split(",")[0].trim()
+          : "") ||
+        req.socket.remoteAddress ||
+        "unknown";
+
+      if (isRateLimited(clientIp)) {
+        res.status(429).json({
+          error:
+            "Too many document analyses in a minute. Please pause briefly and try again.",
+        });
+        return;
+      }
+
+      if (!process.env.GEMINI_API_KEY) {
+        res.status(503).json({
+          error: "GEMINI_API_KEY is not configured on the server.",
+        });
+        return;
+      }
+
+      try {
+        const body = (req.body || {}) as {
+          mimeType?: unknown;
+          base64Data?: unknown;
+          fileName?: unknown;
+          language?: unknown;
+          simpleLanguage?: unknown;
+          taskHint?: unknown;
+          question?: unknown;
+        };
+
+        const mimeType =
+          typeof body.mimeType === "string" ? body.mimeType.trim() : "";
+        const base64Data =
+          typeof body.base64Data === "string" ? body.base64Data.trim() : "";
+        const fileName =
+          typeof body.fileName === "string"
+            ? body.fileName.trim().slice(0, 160)
+            : "document";
+        const language: LanguageCode =
+          body.language === "rw" || body.language === "fr" || body.language === "en"
+            ? body.language
+            : "rw";
+        const simpleLanguage = Boolean(body.simpleLanguage);
+        const taskHint: AnalysisKind =
+          body.taskHint === "invoice" ||
+          body.taskHint === "scam" ||
+          body.taskHint === "math" ||
+          body.taskHint === "document" ||
+          body.taskHint === "accessibility"
+            ? body.taskHint
+            : "general";
+        const question =
+          typeof body.question === "string"
+            ? body.question.trim().slice(0, 500)
+            : "";
+
+        if (!ANALYZE_ALLOWED_MIME_TYPES.has(mimeType)) {
+          res.status(400).json({
+            error:
+              "Unsupported file format. Please upload a JPG, PNG, WebP image, or a PDF.",
+          });
+          return;
+        }
+        if (!base64Data || base64Data.length > 9_000_000) {
+          res.status(400).json({
+            error: "File payload is empty or exceeds the 6 MB limit.",
+          });
+          return;
+        }
+
+        const langName =
+          language === "rw"
+            ? "Kinyarwanda (clear, warm, everyday phrasing)"
+            : language === "fr"
+              ? "French"
+              : "English";
+
+        const systemInstruction = [
+          "You are FrontDesk AI Rwanda's Multimodal Document, Invoice, Scam & Accessibility Analyzer.",
+          `Respond in ${langName}.`,
+          simpleLanguage
+            ? "Use very simple everyday words and short single-idea sentences."
+            : "Be crisp, practical, and easy to scan.",
+          "STRICT TRUST & PRIVACY RULES:",
+          "- NEVER fabricate numbers, names, dates, or lines that are blurry or missing — list them under missingOrUncertain.",
+          "- Mask/redact any visible passwords, PINs, OTP codes, CVVs, or full national ID middle digits (e.g. '1199••••••••1234').",
+          "- Separate what you directly OBSERVED (legible text/objects) from what you INFERRED (interpretation) and what you RECOMMEND.",
+          "- For invoices/receipts: carefully transcribe line items into extractedLineItems (quantity, unitPrice, statedSubtotal as numbers or null). Do NOT guess totals — the server verifies arithmetic deterministically.",
+          "- For suspicious SMS/WhatsApp/MoMo requests: highlight red flags calmly and NEVER guarantee a sender is legitimate from appearance alone.",
+          "- For math/homework problems: explain the concept and guide step-by-step instead of only dumping the final answer.",
+          "- For medicine boxes: read visible text accurately and remind the user to confirm dosage with a pharmacist or doctor.",
+          "- Keep spokenSummary short (2–3 clear sentences ready to read aloud).",
+        ].join("\n");
+
+        const contentType = mimeType === "application/pdf" ? "document" : "image";
+        const userPrompt = question
+          ? `Analyze this file (focus hint: ${taskHint}) and answer the user's question: "${question}"`
+          : `Analyze this file (focus hint: ${taskHint}). Extract key visible details, flag missing/uncertain parts or red flags, transcribe invoice/receipt line items if present, and recommend clear next steps.`;
+
+        const schema = {
+          type: "object",
+          properties: {
+            kind: {
+              type: "string",
+              enum: [
+                "general",
+                "invoice",
+                "scam",
+                "math",
+                "document",
+                "accessibility",
+              ],
+            },
+            title: { type: "string" },
+            observed: { type: "array", items: { type: "string" } },
+            inferred: { type: "array", items: { type: "string" } },
+            recommended: { type: "array", items: { type: "string" } },
+            missingOrUncertain: { type: "array", items: { type: "string" } },
+            warnings: { type: "array", items: { type: "string" } },
+            steps: { type: "array", items: { type: "string" } },
+            spokenSummary: { type: "string" },
+            currency: { type: "string" },
+            statedTotal: { type: ["number", "null"] },
+            statedTax: { type: ["number", "null"] },
+            extractedLineItems: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  description: { type: "string" },
+                  quantity: { type: ["number", "null"] },
+                  unitPrice: { type: ["number", "null"] },
+                  statedSubtotal: { type: ["number", "null"] },
+                },
+                required: [
+                  "description",
+                  "quantity",
+                  "unitPrice",
+                  "statedSubtotal",
+                ],
+              },
+            },
+          },
+          required: [
+            "kind",
+            "title",
+            "observed",
+            "inferred",
+            "recommended",
+            "missingOrUncertain",
+            "warnings",
+            "steps",
+            "spokenSummary",
+            "currency",
+            "statedTotal",
+            "statedTax",
+            "extractedLineItems",
+          ],
+        };
+
+        const modelName = "gemini-helium";
+        const interaction = await interactionsAi.interactions.create({
+          model: modelName,
+          system_instruction: systemInstruction,
+          input: [
+            {
+              type: contentType,
+              mime_type: mimeType,
+              data: base64Data,
+            },
+            {
+              type: "text",
+              text: userPrompt,
+            },
+          ],
+          generation_config: {
+            thinking_level:
+              taskHint === "invoice" ||
+              taskHint === "math" ||
+              taskHint === "scam"
+                ? "low"
+                : "minimal",
+          },
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema,
+          },
+          store: false,
+        });
+
+        const rawJson = interaction.output_text || "{}";
+        const parsed = JSON.parse(rawJson) as {
+          kind?: AnalysisKind;
+          title?: string;
+          observed?: string[];
+          inferred?: string[];
+          recommended?: string[];
+          missingOrUncertain?: string[];
+          warnings?: string[];
+          steps?: string[];
+          spokenSummary?: string;
+          currency?: string;
+          statedTotal?: number | null;
+          statedTax?: number | null;
+          extractedLineItems?: InvoiceLineItem[];
+        };
+
+        const lineItems = Array.isArray(parsed.extractedLineItems)
+          ? parsed.extractedLineItems
+          : [];
+        const currency =
+          typeof parsed.currency === "string" && parsed.currency.trim()
+            ? parsed.currency.trim()
+            : "RWF";
+        const statedTotal =
+          typeof parsed.statedTotal === "number" ? parsed.statedTotal : null;
+        const statedTax =
+          typeof parsed.statedTax === "number" ? parsed.statedTax : null;
+        const verification = verifyInvoiceArithmetic(
+          lineItems,
+          statedTotal,
+          statedTax,
+          currency
+        );
+
+        res.json({
+          kind: parsed.kind ?? taskHint,
+          title: parsed.title || fileName,
+          observed: Array.isArray(parsed.observed) ? parsed.observed : [],
+          inferred: Array.isArray(parsed.inferred) ? parsed.inferred : [],
+          recommended: Array.isArray(parsed.recommended)
+            ? parsed.recommended
+            : [],
+          missingOrUncertain: Array.isArray(parsed.missingOrUncertain)
+            ? parsed.missingOrUncertain
+            : [],
+          warnings: Array.isArray(parsed.warnings) ? parsed.warnings : [],
+          steps: Array.isArray(parsed.steps) ? parsed.steps : [],
+          spokenSummary: parsed.spokenSummary || "",
+          extractedLineItems: lineItems,
+          statedTotal,
+          statedTax,
+          currency,
+          verification,
+          elapsedMs: Date.now() - startedAt,
+          fileName,
+          mimeType,
+          model: modelName,
+        });
+      } catch (err) {
+        console.error("Document analyze error:", err);
+        const message =
+          err instanceof Error ? err.message : "Failed to analyze document.";
+        res.status(502).json({ error: message });
+      }
+    }
+  );
 
   app.get("/api/config/status", (_req, res) => {
     const status: ServerConfigStatus = {
@@ -507,6 +831,8 @@ async function startServer() {
     let currentMode: AppMode = "copilot";
     let currentLanguage: LanguageCode = "rw";
     let currentMission: MissionId = "live";
+    let currentProactivity: ProactivityLevel = "helpful";
+    let currentSimpleLanguage = false;
     let sessionStarting = false;
     const pendingMessages: ClientLiveMessage[] = [];
 
@@ -537,13 +863,17 @@ async function startServer() {
       mode: AppMode,
       language: LanguageCode,
       mission: MissionId = "live",
-      voiceName: GeminiVoiceName = "Orus"
+      voiceName: GeminiVoiceName = "Orus",
+      proactivity: ProactivityLevel = "helpful",
+      simpleLanguage = false
     ) => {
       if (session || sessionStarting || isClosing) return;
       sessionStarting = true;
       currentMode = mode;
       currentLanguage = language;
       currentMission = mission;
+      currentProactivity = proactivity;
+      currentSimpleLanguage = simpleLanguage;
       const safeVoice: GeminiVoiceName = ALLOWED_VOICES.has(voiceName)
         ? voiceName
         : "Orus";
@@ -582,7 +912,13 @@ async function startServer() {
                 ],
               },
             ],
-            systemInstruction: buildSystemInstruction(mode, language, mission),
+            systemInstruction: buildSystemInstruction(
+              mode,
+              language,
+              mission,
+              proactivity,
+              simpleLanguage
+            ),
           },
           callbacks: {
             onopen: () => {
@@ -702,7 +1038,9 @@ async function startServer() {
           msg.mode,
           msg.language,
           msg.mission ?? "live",
-          msg.voiceName ?? "Orus"
+          msg.voiceName ?? "Orus",
+          msg.proactivity ?? "helpful",
+          Boolean(msg.simpleLanguage)
         );
         return;
       }
@@ -731,19 +1069,30 @@ async function startServer() {
           });
         } else if (msg.type === "context") {
           const nextMission = msg.mission ?? currentMission;
+          const nextProactivity = msg.proactivity ?? currentProactivity;
+          const nextSimple =
+            typeof msg.simpleLanguage === "boolean"
+              ? msg.simpleLanguage
+              : currentSimpleLanguage;
           if (
             msg.mode !== currentMode ||
             msg.language !== currentLanguage ||
-            nextMission !== currentMission
+            nextMission !== currentMission ||
+            nextProactivity !== currentProactivity ||
+            nextSimple !== currentSimpleLanguage
           ) {
             currentMode = msg.mode;
             currentLanguage = msg.language;
             currentMission = nextMission;
+            currentProactivity = nextProactivity;
+            currentSimpleLanguage = nextSimple;
             session.sendContextUpdate({
               systemInstruction: buildSystemInstruction(
                 currentMode,
                 currentLanguage,
-                currentMission
+                currentMission,
+                currentProactivity,
+                currentSimpleLanguage
               ),
             });
           }

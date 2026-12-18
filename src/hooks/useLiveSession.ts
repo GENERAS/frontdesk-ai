@@ -9,6 +9,7 @@ import type {
   LanguageCode,
   MissionId,
   PresenterStatus,
+  ProactivityLevel,
   ServerLiveMessage,
   TranscriptEntry,
   VoiceRouteMode,
@@ -31,6 +32,8 @@ interface UseLiveSessionOptions {
   mode: AppMode;
   mission: MissionId;
   language: LanguageCode;
+  proactivity: ProactivityLevel;
+  simpleLanguage: boolean;
   dataSaver: boolean;
   apiSettings: ApiSettingsConfig;
   isSimliActive: boolean;
@@ -51,6 +54,8 @@ export function useLiveSession({
   mode,
   mission,
   language,
+  proactivity,
+  simpleLanguage,
   dataSaver,
   apiSettings,
   isSimliActive,
@@ -86,6 +91,8 @@ export function useLiveSession({
   const modeRef = useRef(mode);
   const missionRef = useRef(mission);
   const languageRef = useRef(language);
+  const proactivityRef = useRef(proactivity);
+  const simpleLanguageRef = useRef(simpleLanguage);
   const dataSaverRef = useRef(dataSaver);
   const isSimliActiveRef = useRef(isSimliActive);
   const ijwiKeyRef = useRef(apiSettings.ijwiLabApiKeyOverride);
@@ -128,6 +135,8 @@ export function useLiveSession({
     modeRef.current = mode;
     missionRef.current = mission;
     languageRef.current = language;
+    proactivityRef.current = proactivity;
+    simpleLanguageRef.current = simpleLanguage;
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
     ijwiKeyRef.current = apiSettings.ijwiLabApiKeyOverride;
@@ -145,7 +154,14 @@ export function useLiveSession({
     }
 
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      const msg: ClientLiveMessage = { type: "context", mode, language, mission };
+      const msg: ClientLiveMessage = {
+        type: "context",
+        mode,
+        language,
+        mission,
+        proactivity,
+        simpleLanguage,
+      };
       wsRef.current.send(JSON.stringify(msg));
     }
 
@@ -162,6 +178,8 @@ export function useLiveSession({
     mode,
     mission,
     language,
+    proactivity,
+    simpleLanguage,
     dataSaver,
     isSimliActive,
     apiSettings.ijwiLabApiKeyOverride,
@@ -746,6 +764,8 @@ export function useLiveSession({
           language: languageRef.current,
           mission: missionRef.current,
           voiceName: voiceNameRef.current,
+          proactivity: proactivityRef.current,
+          simpleLanguage: simpleLanguageRef.current,
         };
         ws.send(JSON.stringify(initMsg));
         setIsConnected(true);

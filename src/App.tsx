@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AccessibilityDrawer } from "./components/AccessibilityDrawer";
 import { ApiSettingsDrawer } from "./components/ApiSettingsDrawer";
 import { VideoCallStage, type ActivePipFeed } from "./components/VideoCallStage";
 import { useLiveSession } from "./hooks/useLiveSession";
@@ -8,15 +9,38 @@ import {
   PRESET_SIMLI_FACES,
   useSimliPresenter,
 } from "./hooks/useSimliPresenter";
+import {
+  analyzeUploadedDocument,
+  speakTextAloud,
+  stopSpeakingAloud,
+} from "./services/documentService";
+import {
+  DEFAULT_ACCESSIBILITY_PREFS,
+  clearAllLocalMemory,
+  deleteSavedTask,
+  loadAccessibilityPrefs,
+  loadLanguagePref,
+  loadPresenterPrefs,
+  loadSavedTasks,
+  saveAccessibilityPrefs,
+  saveLanguagePref,
+  savePresenterPrefs,
+  saveTaskFromCopilot,
+  saveTaskFromDocument,
+} from "./services/memoryService";
 import type {
+  AccessibilityPrefs,
+  AnalysisKind,
   ApiSettingsConfig,
   AppMode,
   BlackboardLesson,
   BlackboardQuiz,
   CopilotState,
+  DocumentAnalysisResult,
   GeminiVoiceName,
   LanguageCode,
   MissionId,
+  SavedTaskRecord,
   ServerConfigStatus,
 } from "./types";
 import {
@@ -25,70 +49,25 @@ import {
 } from "./utils/screenCapture";
 import { getApiUrl } from "./utils/backendUrl";
 
-const PRESENTER_PREFS_KEY = "frontdesk_presenter_prefs_v1";
-
-function loadSavedPresenterPrefs(): {
-  simliFaceId: string;
-  voiceName: GeminiVoiceName;
-} {
-  try {
-    const raw = window.localStorage.getItem(PRESENTER_PREFS_KEY);
-    if (!raw) {
-      return {
-        simliFaceId: DEFAULT_MALE_FACE_ID,
-        voiceName: DEFAULT_VOICE_NAME,
-      };
-    }
-    const parsed = JSON.parse(raw) as {
-      simliFaceId?: string;
-      voiceName?: GeminiVoiceName;
-    };
-    const validVoices = new Set<GeminiVoiceName>([
-      "Orus",
-      "Charon",
-      "Puck",
-      "Kore",
-      "Aoede",
-      "Zephyr",
-    ]);
-    return {
-      simliFaceId:
-        typeof parsed.simliFaceId === "string" && parsed.simliFaceId.trim()
-          ? parsed.simliFaceId.trim()
-          : DEFAULT_MALE_FACE_ID,
-      voiceName:
-        parsed.voiceName && validVoices.has(parsed.voiceName)
-          ? parsed.voiceName
-          : DEFAULT_VOICE_NAME,
-    };
-  } catch {
-    return {
-      simliFaceId: DEFAULT_MALE_FACE_ID,
-      voiceName: DEFAULT_VOICE_NAME,
-    };
-  }
-}
-
-function savePresenterPrefs(simliFaceId: string, voiceName: GeminiVoiceName) {
-  try {
-    window.localStorage.setItem(
-      PRESENTER_PREFS_KEY,
-      JSON.stringify({ simliFaceId, voiceName })
-    );
-  } catch {
-    // ignore storage quota errors
-  }
-}
-
 const PROACTIVE_GREETING_INSTRUCTION =
   "You just connected to a live video call. Look at the first video frame right now, greet the user warmly like a friend in 1 to 2 ultra-short sentences (under 15 words each), comment playfully on what you see, and ask one quick question.";
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>("copilot");
   const [mission, setMission] = useState<MissionId>("live");
-  const [language, setLanguage] = useState<LanguageCode>("rw");
+  const [language, setLanguage] = useState<LanguageCode>(() => loadLanguagePref());
   const [dataSaver, setDataSaver] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isAccessibilityOpen, setIsAccessibilityOpen] = useState(false);
+  const [accessibilityPrefs, setAccessibilityPrefs] =
+    useState<AccessibilityPrefs>(() => loadAccessibilityPrefs());
+  const [savedTasks, setSavedTasks] = useState<SavedTaskRecord[]>(() =>
+    loadSavedTasks()
+  );
+  const [isAnalyzingDocument, setIsAnalyzingDocument] = useState(false);
+  const [documentError, setDocumentError] = useState<string | null>(null);
+  const [documentResult, setDocumentResult] =
+    useState<DocumentAnalysisResult | null>(null);
 
   const [isCallActive, setIsCallActive] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
@@ -107,7 +86,7 @@ export default function App() {
     null
   );
   const [apiSettings, setApiSettings] = useState<ApiSettingsConfig>(() => {
-    const saved = loadSavedPresenterPrefs();
+    const saved = loadPresenterPrefs(DEFAULT_MALE_FACE_ID, DEFAULT_VOICE_NAME);
     return {
       simliFaceId: saved.simliFaceId,
       voiceName: saved.voiceName,
@@ -193,6 +172,8 @@ export default function App() {
     mode,
     mission,
     language,
+    proactivity: accessibilityPrefs.proactivity,
+    simpleLanguage: accessibilityPrefs.simpleLanguage,
     dataSaver,
     apiSettings,
     isSimliActive: simli.isSimliActive,
@@ -868,16 +849,146 @@ export default function App() {
     };
   }, [stopScreenTracks]);
 
+  const handleLanguageChange = useCallback((nextLang: LanguageCode) => {
+    setLanguage(nextLang);
+    saveLanguagePref(nextLang);
+  }, []);
+
+  const handleAccessibilityChange = useCallback((next: AccessibilityPrefs) => {
+    setAccessibilityPrefs(next);
+    saveAccessibilityPrefs(next);
+  }, []);
+
+  const handleAnalyzeDocument = useCallback(
+    async (file: File, taskHint: AnalysisKind, question: string) => {
+      setIsAnalyzingDocument(true);
+      setDocumentError(null);
+      try {
+        const { result, previewUrl } = await analyzeUploadedDocument({
+          file,
+          language,
+          dataSaver: dataSaverRef.current,
+          simpleLanguage: accessibilityPrefs.simpleLanguage,
+          taskHint,
+          question,
+        });
+        setDocumentResult(result);
+        if (previewUrl) {
+          setUploadedScreenshotUrl(previewUrl);
+          setActiveFeed("screenshot");
+        }
+        if (
+          accessibilityPrefs.readAloud &&
+          !isCallActiveRef.current &&
+          result.spokenSummary
+        ) {
+          speakTextAloud(
+            result.spokenSummary,
+            language,
+            accessibilityPrefs.slowSpeech
+          );
+        }
+      } catch (err) {
+        setDocumentError(
+          err instanceof Error ? err.message : "Could not analyze document."
+        );
+      } finally {
+        setIsAnalyzingDocument(false);
+      }
+    },
+    [
+      accessibilityPrefs.readAloud,
+      accessibilityPrefs.simpleLanguage,
+      accessibilityPrefs.slowSpeech,
+      language,
+    ]
+  );
+
+  const handleSaveCurrentTask = useCallback(() => {
+    if (!copilotState) return;
+    setSavedTasks(saveTaskFromCopilot(copilotState, mission));
+  }, [copilotState, mission]);
+
+  const handleSaveDocumentTask = useCallback(
+    (result: DocumentAnalysisResult) => {
+      const steps = result.steps.length ? result.steps : result.recommended;
+      setSavedTasks(
+        saveTaskFromDocument(result.title, result.spokenSummary, steps, mission)
+      );
+    },
+    [mission]
+  );
+
+  const handleResumeSavedTask = useCallback((task: SavedTaskRecord) => {
+    setMission(task.mission);
+    const isTeach = task.mission === "teach";
+    setMode(isTeach ? "lecture" : "copilot");
+    setIsBlackboardOpen(isTeach);
+    const activeStep =
+      task.steps.find((s) => s.status === "active") ??
+      task.steps.find((s) => s.status === "pending") ??
+      task.steps[0];
+    setCopilotState({
+      taskTitle: task.title,
+      screenSummary: task.summary,
+      currentInstruction: activeStep
+        ? activeStep.label
+        : "Resume your saved task and share your screen when ready.",
+      steps: task.steps,
+    });
+  }, []);
+
+  const handleDeleteSavedTask = useCallback((taskId: string) => {
+    setSavedTasks(deleteSavedTask(taskId));
+  }, []);
+
+  const handleClearAllData = useCallback(() => {
+    stopSpeakingAloud();
+    clearAllLocalMemory();
+    setSavedTasks([]);
+    setAccessibilityPrefs(DEFAULT_ACCESSIBILITY_PREFS);
+    setLanguage("rw");
+    setDocumentResult(null);
+    setDocumentError(null);
+    setApiSettings((prev) => ({
+      ...prev,
+      simliFaceId: DEFAULT_MALE_FACE_ID,
+      voiceName: DEFAULT_VOICE_NAME,
+    }));
+  }, []);
+
+  const a11yClasses = [
+    accessibilityPrefs.largeText ? "a11y-large-text" : "",
+    accessibilityPrefs.largeControls ? "a11y-large-controls" : "",
+    accessibilityPrefs.highContrast ? "a11y-high-contrast" : "",
+    accessibilityPrefs.reducedMotion ? "a11y-reduced-motion" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+
   return (
-    <>
+    <div className={a11yClasses || undefined}>
       <VideoCallStage
         language={language}
-        onLanguageChange={setLanguage}
+        onLanguageChange={handleLanguageChange}
         mission={mission}
         onMissionChange={handleMissionChange}
         dataSaver={dataSaver}
         onToggleDataSaver={handleToggleDataSaver}
         onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenAccessibility={() => setIsAccessibilityOpen(true)}
+        accessibilityPrefs={accessibilityPrefs}
+        savedTasks={savedTasks}
+        onSaveCurrentTask={handleSaveCurrentTask}
+        onResumeSavedTask={handleResumeSavedTask}
+        onDeleteSavedTask={handleDeleteSavedTask}
+        isAnalyzingDocument={isAnalyzingDocument}
+        documentError={documentError}
+        documentResult={documentResult}
+        onAnalyzeDocument={(file, taskHint, question) =>
+          void handleAnalyzeDocument(file, taskHint, question)
+        }
+        onSaveDocumentTask={handleSaveDocumentTask}
         isCallActive={isCallActive}
         status={live.status}
         isMicActive={live.isMicActive}
@@ -929,6 +1040,15 @@ export default function App() {
         onPipVideoLoadedData={() => void sendProactiveGreetingWithFrame()}
       />
 
+      <AccessibilityDrawer
+        isOpen={isAccessibilityOpen}
+        prefs={accessibilityPrefs}
+        savedTasksCount={savedTasks.length}
+        onClose={() => setIsAccessibilityOpen(false)}
+        onChange={handleAccessibilityChange}
+        onClearAllData={handleClearAllData}
+      />
+
       <ApiSettingsDrawer
         isOpen={isSettingsOpen}
         configStatus={configStatus}
@@ -940,6 +1060,6 @@ export default function App() {
           loadConfigStatus();
         }}
       />
-    </>
+    </div>
   );
 }

@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import {
+  Accessibility,
   AlertCircle,
   ArrowRight,
+  BookmarkPlus,
   BookOpen,
   Briefcase,
+  Camera,
   CheckCircle2,
   ChevronUp,
   Circle,
@@ -24,6 +27,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   Upload,
   Video,
   VideoOff,
@@ -32,13 +36,17 @@ import {
   X,
 } from "lucide-react";
 import type {
+  AccessibilityPrefs,
+  AnalysisKind,
   BlackboardLesson,
   BlackboardQuiz,
   CopilotState,
+  DocumentAnalysisResult,
   GeminiVoiceName,
   LanguageCode,
   MissionId,
   PresenterStatus,
+  SavedTaskRecord,
   TranscriptEntry,
 } from "../types";
 import {
@@ -47,13 +55,14 @@ import {
   type SimliConnectionState,
 } from "../hooks/useSimliPresenter";
 import { ClassroomBlackboardPanel } from "./ClassroomBlackboardPanel";
+import { DocumentAnalysisPanel } from "./DocumentAnalysisPanel";
 
 const PRESENTER_PORTRAIT_URL =
   "/assets/aistudio/image_7ea7fa5a.png";
 
 export type ActivePipFeed = "webcam" | "screen" | "screenshot" | "off";
 
-type CompanionTab = "missions" | "steps" | "board" | "notes";
+type CompanionTab = "missions" | "doc" | "steps" | "board" | "notes";
 
 interface VideoCallStageProps {
   language: LanguageCode;
@@ -63,6 +72,17 @@ interface VideoCallStageProps {
   dataSaver: boolean;
   onToggleDataSaver: () => void;
   onOpenSettings: () => void;
+  onOpenAccessibility: () => void;
+  accessibilityPrefs: AccessibilityPrefs;
+  savedTasks: SavedTaskRecord[];
+  onSaveCurrentTask: () => void;
+  onResumeSavedTask: (task: SavedTaskRecord) => void;
+  onDeleteSavedTask: (taskId: string) => void;
+  isAnalyzingDocument: boolean;
+  documentError: string | null;
+  documentResult: DocumentAnalysisResult | null;
+  onAnalyzeDocument: (file: File, taskHint: AnalysisKind, question: string) => void;
+  onSaveDocumentTask: (result: DocumentAnalysisResult) => void;
   isCallActive: boolean;
   status: PresenterStatus;
   isMicActive: boolean;
@@ -181,6 +201,17 @@ export function VideoCallStage({
   dataSaver,
   onToggleDataSaver,
   onOpenSettings,
+  onOpenAccessibility,
+  accessibilityPrefs,
+  savedTasks,
+  onSaveCurrentTask,
+  onResumeSavedTask,
+  onDeleteSavedTask,
+  isAnalyzingDocument,
+  documentError,
+  documentResult,
+  onAnalyzeDocument,
+  onSaveDocumentTask,
   isCallActive,
   status,
   isMicActive,
@@ -270,27 +301,33 @@ export function VideoCallStage({
     .reverse()
     .find((t) => t.speaker === "user");
 
-  const statusHeadline = !isCallActive
-    ? "Ready to talk"
-    : status === "connecting"
-      ? "Connecting..."
-      : effectiveSpeaking
-        ? "Speaking"
-        : activeFeed === "screen" || activeFeed === "screenshot"
-          ? "Watching screen"
-          : activeFeed === "webcam"
-            ? "Watching & listening"
-            : "Listening";
+  const statusHeadline = isAnalyzingDocument
+    ? "Reading document"
+    : !isCallActive
+      ? "What do you need help with?"
+      : status === "connecting"
+        ? "Connecting..."
+        : status === "verifying"
+          ? "Verifying step"
+          : effectiveSpeaking
+            ? "Speaking"
+            : activeFeed === "screen" || activeFeed === "screenshot"
+              ? "Watching screen"
+              : activeFeed === "webcam"
+                ? "Watching & listening"
+                : "Listening";
 
-  const captionBody = !isCallActive
-    ? `${currentMission.title} · Tap call to connect face-to-face.`
-    : microAckText
-      ? microAckText
-      : latestAssistant?.text
-        ? latestAssistant.text
-        : status === "connecting"
-          ? "Warming up your live video & voice line..."
-          : "Looking at your feed and ready to speak...";
+  const captionBody = isAnalyzingDocument
+    ? "Extracting text and checking calculations securely..."
+    : !isCallActive
+      ? "Show something, share screen, talk, read a document, or type."
+      : microAckText
+        ? microAckText
+        : latestAssistant?.text
+          ? latestAssistant.text
+          : status === "connecting"
+            ? "Warming up your live video & voice line..."
+            : "Looking at your feed and ready to speak...";
 
   const feedLabel =
     activeFeed === "screen"
@@ -330,11 +367,12 @@ export function VideoCallStage({
       <div
         role="tablist"
         aria-label="Workspace panels"
-        className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-100 shrink-0"
+        className="grid grid-cols-5 gap-1 p-1 rounded-2xl bg-slate-100 shrink-0"
       >
         {(
           [
             { id: "missions", label: "Modes" },
+            { id: "doc", label: "Doc" },
             { id: "steps", label: "Steps" },
             { id: "board", label: "Board" },
             { id: "notes", label: "Notes" },
@@ -351,7 +389,7 @@ export function VideoCallStage({
                 onToggleBlackboard();
               }
             }}
-            className={`min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-[38px] px-1.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
               activeTab === tab.id
                 ? "bg-white text-slate-900 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -541,8 +579,27 @@ export function VideoCallStage({
           </>
         )}
 
+        {activeTab === "doc" && (
+          <DocumentAnalysisPanel
+            language={language}
+            slowSpeech={accessibilityPrefs.slowSpeech}
+            isAnalyzing={isAnalyzingDocument}
+            analysisError={documentError}
+            result={documentResult}
+            onAnalyzeFile={onAnalyzeDocument}
+            onAskLive={(text) => {
+              onSendText(text, true);
+              setActiveTab("notes");
+            }}
+            onSaveTask={(res) => {
+              onSaveDocumentTask(res);
+              setActiveTab("steps");
+            }}
+          />
+        )}
+
         {activeTab === "steps" && (
-          <>
+          <div className="space-y-4">
             {!copilotState ? (
               <div className="p-5 rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-center space-y-2.5">
                 <Monitor className="w-6 h-6 text-teal-700 mx-auto" aria-hidden="true" />
@@ -550,7 +607,7 @@ export function VideoCallStage({
                   Live Step-by-Step Guide
                 </p>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Share your screen, flip to rear camera, or upload a screenshot. Every click or form step appears here automatically.
+                  Share your screen, flip to rear camera, or upload a document. Every click or form step appears here automatically.
                 </p>
                 <div className="flex flex-wrap justify-center gap-2 pt-1">
                   <button
@@ -563,11 +620,11 @@ export function VideoCallStage({
                   </button>
                   <button
                     type="button"
-                    onClick={() => screenshotInputRef.current?.click()}
+                    onClick={() => setActiveTab("doc")}
                     className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5"
                   >
-                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Upload Photo</span>
+                    <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Analyze Doc</span>
                   </button>
                 </div>
               </div>
@@ -582,10 +639,21 @@ export function VideoCallStage({
                       {copilotState.screenSummary}
                     </p>
                   </div>
-                  <span className="text-xs font-semibold text-teal-700 tabular-nums shrink-0">
-                    {copilotState.steps.filter((s) => s.status === "done").length}/
-                    {copilotState.steps.length}
-                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs font-semibold text-teal-700 tabular-nums">
+                      {copilotState.steps.filter((s) => s.status === "done").length}/
+                      {copilotState.steps.length}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={onSaveCurrentTask}
+                      aria-label="Save task progress"
+                      title="Save progress"
+                      className="min-h-[32px] min-w-[32px] rounded-lg border border-slate-200 bg-white hover:bg-slate-50 flex items-center justify-center text-slate-700"
+                    >
+                      <BookmarkPlus className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
 
                 <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200">
@@ -637,7 +705,48 @@ export function VideoCallStage({
                 </ol>
               </div>
             )}
-          </>
+
+            {/* Layer 2 Memory: Explicitly Saved Unfinished Tasks */}
+            {savedTasks.length > 0 && (
+              <div className="pt-3 border-t border-slate-200 space-y-2">
+                <h3 className="text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                  Saved Tasks ({savedTasks.length})
+                </h3>
+                <div className="space-y-2">
+                  {savedTasks.map((task) => {
+                    const doneCount = task.steps.filter((s) => s.status === "done").length;
+                    return (
+                      <div
+                        key={task.id}
+                        className="p-3 rounded-xl border border-slate-200 bg-white flex items-start justify-between gap-2"
+                      >
+                        <button
+                          type="button"
+                          onClick={() => onResumeSavedTask(task)}
+                          className="text-left min-w-0 flex-1"
+                        >
+                          <span className="block text-xs font-bold text-slate-900 truncate">
+                            {task.title}
+                          </span>
+                          <span className="block text-[11px] text-slate-500 mt-0.5">
+                            {doneCount}/{task.steps.length} steps · Tap to resume
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSavedTask(task.id)}
+                          aria-label={`Delete saved task ${task.title}`}
+                          className="min-h-[34px] min-w-[34px] rounded-lg hover:bg-rose-50 text-slate-400 hover:text-rose-700 flex items-center justify-center shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+          </div>
         )}
 
         {activeTab === "board" && (
@@ -689,6 +798,40 @@ export function VideoCallStage({
                   </div>
                 ))
               )}
+            </div>
+
+            {/* Quick-response buttons for quiet environments or speech disabilities */}
+            <div className="flex flex-wrap gap-1.5 shrink-0">
+              {(language === "rw"
+                ? [
+                    "Subiramo buhoro",
+                    "Mpa intambwe ikurikira",
+                    "Ibi birasobanutse?",
+                    "Reba niba ari ukuri",
+                  ]
+                : language === "fr"
+                  ? [
+                      "Répète lentement",
+                      "Étape suivante",
+                      "Explique simplement",
+                      "Vérifie ceci",
+                    ]
+                  : [
+                      "Repeat slowly",
+                      "Next step",
+                      "Explain simply",
+                      "Check if safe",
+                    ]
+              ).map((phrase) => (
+                <button
+                  key={phrase}
+                  type="button"
+                  onClick={() => onSendText(phrase, true)}
+                  className="min-h-[32px] px-2.5 rounded-full border border-slate-200 bg-slate-50 hover:bg-teal-50 hover:border-teal-300 text-[11px] font-medium text-slate-700 transition-colors"
+                >
+                  {phrase}
+                </button>
+              ))}
             </div>
 
             <form
@@ -861,6 +1004,16 @@ export function VideoCallStage({
                 <ExternalLink className="w-4 h-4" aria-hidden="true" />
               </a>
             )}
+
+            <button
+              type="button"
+              onClick={onOpenAccessibility}
+              aria-label="Accessibility and privacy preferences"
+              title="Accessibility & Privacy"
+              className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+            >
+              <Accessibility className="w-4 h-4" aria-hidden="true" />
+            </button>
 
             <button
               type="button"
@@ -1044,7 +1197,65 @@ export function VideoCallStage({
             </div>
           ) : null}
 
-          <div className="w-full max-w-lg lg:max-w-xl bg-white/88 backdrop-blur-xl rounded-[28px] border border-white/70 shadow-2xl overflow-hidden text-slate-900">
+          <div className="w-full max-w-lg lg:max-w-xl bg-white/90 backdrop-blur-xl rounded-[28px] border border-white/75 shadow-2xl overflow-hidden text-slate-900">
+            {/* 5 Primary Interaction Entry Options on Idle Stage ("What do you need help with?") */}
+            {!isCallActive && (
+              <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-900/8 grid grid-cols-5 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onMissionChange("read");
+                    onStartCall();
+                  }}
+                  className="min-h-[54px] px-1 py-1.5 rounded-2xl bg-slate-900/5 hover:bg-teal-50 text-slate-800 hover:text-teal-900 flex flex-col items-center justify-center gap-1 transition-colors"
+                >
+                  <Camera className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold leading-none">Show</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onToggleScreenShare}
+                  className="min-h-[54px] px-1 py-1.5 rounded-2xl bg-slate-900/5 hover:bg-teal-50 text-slate-800 hover:text-teal-900 flex flex-col items-center justify-center gap-1 transition-colors"
+                >
+                  <Monitor className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold leading-none">Screen</span>
+                </button>
+                <button
+                  type="button"
+                  onPointerEnter={onPrewarmSession}
+                  onTouchStart={onPrewarmSession}
+                  onFocus={onPrewarmSession}
+                  onClick={onStartCall}
+                  className="min-h-[54px] px-1 py-1.5 rounded-2xl bg-teal-700 hover:bg-teal-800 text-white flex flex-col items-center justify-center gap-1 transition-colors"
+                >
+                  <Mic className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold leading-none">Talk</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("doc");
+                    if (window.innerWidth < 1024) setIsMobileSheetOpen(true);
+                  }}
+                  className="min-h-[54px] px-1 py-1.5 rounded-2xl bg-slate-900/5 hover:bg-teal-50 text-slate-800 hover:text-teal-900 flex flex-col items-center justify-center gap-1 transition-colors"
+                >
+                  <FileText className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold leading-none">Doc</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab("notes");
+                    if (window.innerWidth < 1024) setIsMobileSheetOpen(true);
+                  }}
+                  className="min-h-[54px] px-1 py-1.5 rounded-2xl bg-slate-900/5 hover:bg-teal-50 text-slate-800 hover:text-teal-900 flex flex-col items-center justify-center gap-1 transition-colors"
+                >
+                  <MessageSquare className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span className="text-[10px] font-semibold leading-none">Type</span>
+                </button>
+              </div>
+            )}
+
             {/* Upper Row: Live Connection Status + Real-Time Caption + Waveform + Share */}
             <div className="px-4 sm:px-5 pt-3.5 pb-3 flex items-start justify-between gap-3">
               <div className="min-w-0 flex-1" aria-live="polite">
@@ -1052,11 +1263,13 @@ export function VideoCallStage({
                   <h1 className="font-display text-sm sm:text-base font-bold text-slate-900 leading-tight">
                     {statusHeadline}
                   </h1>
-                  <span className="text-[11px] text-slate-500 font-medium truncate">
-                    · {currentMission.title}
-                  </span>
+                  {isCallActive && (
+                    <span className="text-[11px] text-slate-500 font-medium truncate">
+                      · {currentMission.title}
+                    </span>
+                  )}
                 </div>
-                {isCallActive && latestUser && (
+                {accessibilityPrefs.liveCaptions && isCallActive && latestUser && (
                   <p className="text-[11px] text-slate-500 truncate mt-0.5">
                     You: {latestUser.text}
                   </p>
