@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, RefreshCw, Server, X } from "lucide-react";
 import type { ApiSettingsConfig, ServerConfigStatus } from "../types";
-import { PRESET_SIMLI_FACES } from "../hooks/useSimliPresenter";
+import { PRESET_SIMLI_FACES, VOICE_PRESETS } from "../hooks/useSimliPresenter";
 import {
   getBackendUrlOverride,
   getBackendUrlSource,
@@ -314,7 +314,11 @@ export function ApiSettingsDrawer({
                     key={preset.id}
                     type="button"
                     onClick={() =>
-                      setDraft((prev) => ({ ...prev, simliFaceId: preset.id }))
+                      setDraft((prev) => ({
+                        ...prev,
+                        simliFaceId: preset.id,
+                        voiceName: preset.defaultVoice,
+                      }))
                     }
                     className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
                       draft.simliFaceId === preset.id
@@ -322,7 +326,42 @@ export function ApiSettingsDrawer({
                         : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
                     }`}
                   >
-                    {preset.name}
+                    {preset.name} ({preset.gender === "male" ? "M" : "F"})
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <span className="block text-xs font-semibold text-slate-800">
+                Speaking Voice
+              </span>
+              <div className="grid grid-cols-3 gap-1.5">
+                {VOICE_PRESETS.map((voice) => (
+                  <button
+                    key={voice.name}
+                    type="button"
+                    onClick={() =>
+                      setDraft((prev) => ({ ...prev, voiceName: voice.name }))
+                    }
+                    className={`px-2 py-1.5 rounded-lg border text-center transition-colors ${
+                      draft.voiceName === voice.name
+                        ? "bg-slate-900 border-slate-900 text-white"
+                        : "bg-white border-slate-200 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className="block text-xs font-semibold leading-tight">
+                      {voice.label}
+                    </span>
+                    <span
+                      className={`block text-[10px] leading-tight truncate ${
+                        draft.voiceName === voice.name
+                          ? "text-slate-300"
+                          : "text-slate-500"
+                      }`}
+                    >
+                      {voice.tone}
+                    </span>
                   </button>
                 ))}
               </div>

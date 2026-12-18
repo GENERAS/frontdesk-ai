@@ -20,6 +20,7 @@ import type {
   BlackboardQuiz,
   ClientLiveMessage,
   CopilotState,
+  GeminiVoiceName,
   LanguageCode,
   MissionId,
   ServerConfigStatus,
@@ -32,7 +33,7 @@ const isProduction = process.env.NODE_ENV === "production";
 const DEFAULT_SIMLI_API_KEY =
   process.env.SIMLI_API_KEY || "uorixy7rq56rh5hkvcpecikyzaul3k56";
 const DEFAULT_SIMLI_FACE_ID =
-  process.env.SIMLI_FACE_ID || "14c60d62-6ebf-424d-b626-1f4f91c33b04";
+  process.env.SIMLI_FACE_ID || "a36d66df-a23d-4569-996b-d0e990019857";
 const DEFAULT_IJWILAB_API_KEY =
   process.env.IJWILAB_API_KEY ||
   "ijw_b05943b439202dd3439383fb3faa0e62a44934f669c5c37e";
@@ -523,16 +524,29 @@ async function startServer() {
       clientWs.ping();
     }, 20000);
 
+    const ALLOWED_VOICES = new Set<GeminiVoiceName>([
+      "Orus",
+      "Charon",
+      "Puck",
+      "Kore",
+      "Aoede",
+      "Zephyr",
+    ]);
+
     const connectGeminiLive = async (
       mode: AppMode,
       language: LanguageCode,
-      mission: MissionId = "live"
+      mission: MissionId = "live",
+      voiceName: GeminiVoiceName = "Orus"
     ) => {
       if (session || sessionStarting || isClosing) return;
       sessionStarting = true;
       currentMode = mode;
       currentLanguage = language;
       currentMission = mission;
+      const safeVoice: GeminiVoiceName = ALLOWED_VOICES.has(voiceName)
+        ? voiceName
+        : "Orus";
 
       if (!process.env.GEMINI_API_KEY) {
         sendJson(clientWs, {
@@ -553,7 +567,7 @@ async function startServer() {
             speechConfig: {
               voiceConfig: {
                 prebuiltVoiceConfig: {
-                  voiceName: "Kore",
+                  voiceName: safeVoice,
                 },
               },
             },
@@ -684,7 +698,12 @@ async function startServer() {
 
     const handleClientMessage = (msg: ClientLiveMessage) => {
       if (msg.type === "init") {
-        void connectGeminiLive(msg.mode, msg.language, msg.mission ?? "live");
+        void connectGeminiLive(
+          msg.mode,
+          msg.language,
+          msg.mission ?? "live",
+          msg.voiceName ?? "Orus"
+        );
         return;
       }
 

@@ -20,8 +20,17 @@ export type PresenterStatus =
 
 export type VoiceRouteMode = "simli-gemini" | "simli-ijwilab" | "gemini-fallback";
 
+export type GeminiVoiceName =
+  | "Orus"
+  | "Charon"
+  | "Puck"
+  | "Kore"
+  | "Aoede"
+  | "Zephyr";
+
 export interface ApiSettingsConfig {
   simliFaceId: string;
+  voiceName: GeminiVoiceName;
   simliApiKeyOverride: string;
   ijwiLabApiKeyOverride: string;
   enableSimliAvatar: boolean;
@@ -102,7 +111,13 @@ export type ServerLiveMessage =
   | { type: "error"; message: string };
 
 export type ClientLiveMessage =
-  | { type: "init"; mode: AppMode; language: LanguageCode; mission?: MissionId }
+  | {
+      type: "init";
+      mode: AppMode;
+      language: LanguageCode;
+      mission?: MissionId;
+      voiceName?: GeminiVoiceName;
+    }
   | { type: "audio"; data: string }
   | { type: "video"; data: string }
   | { type: "text"; text: string }

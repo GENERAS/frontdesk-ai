@@ -35,6 +35,7 @@ import type {
   BlackboardLesson,
   BlackboardQuiz,
   CopilotState,
+  GeminiVoiceName,
   LanguageCode,
   MissionId,
   PresenterStatus,
@@ -42,6 +43,7 @@ import type {
 } from "../types";
 import {
   PRESET_SIMLI_FACES,
+  VOICE_PRESETS,
   type SimliConnectionState,
 } from "../hooks/useSimliPresenter";
 import { ClassroomBlackboardPanel } from "./ClassroomBlackboardPanel";
@@ -82,8 +84,10 @@ interface VideoCallStageProps {
   simliSpeaking: boolean;
   simliNote: string | null;
   simliFaceId: string;
+  voiceName: GeminiVoiceName;
   enableSimliAvatar: boolean;
   onSelectPresenterFace: (faceId: string) => void;
+  onSelectVoice: (voiceName: GeminiVoiceName) => void;
   onReconnectPresenter: () => void;
   voiceNotice?: string | null;
   inputLevel: number;
@@ -198,8 +202,10 @@ export function VideoCallStage({
   simliSpeaking,
   simliNote,
   simliFaceId,
+  voiceName,
   enableSimliAvatar,
   onSelectPresenterFace,
+  onSelectVoice,
   onReconnectPresenter,
   voiceNotice,
   inputLevel,
@@ -360,19 +366,19 @@ export function VideoCallStage({
       <div className="flex-1 overflow-y-auto pt-4 min-h-0 space-y-3">
         {activeTab === "missions" && (
           <>
-            {/* Live Interactive Human Presenter Switcher (Simli Trinity-2) */}
-            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+            {/* Live Avatar & Voice Selector (Auto-Matched, Freely Customizable) */}
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <h2 className="font-display text-xs font-bold text-slate-900">
-                    Live Human Presenter
+                    Avatar &amp; Voice
                   </h2>
                   <p className="text-[11px] text-slate-600">
                     {showSimliVideo
-                      ? `Live video active · ${activePresenterName}`
+                      ? `Live · ${activePresenterName} · ${voiceName}`
                       : simliState === "connecting"
                         ? `Connecting ${activePresenterName}...`
-                        : "Real-time lip-synced video during calls"}
+                        : `${activePresenterName} · ${voiceName} voice`}
                   </p>
                 </div>
                 {enableSimliAvatar && !dataSaver && !showSimliVideo && isCallActive && (
@@ -386,34 +392,74 @@ export function VideoCallStage({
                 )}
               </div>
 
-              <div className="grid grid-cols-3 gap-1.5">
-                {PRESET_SIMLI_FACES.map((face) => {
-                  const selected = simliFaceId === face.id;
-                  return (
-                    <button
-                      key={face.id}
-                      type="button"
-                      onClick={() => onSelectPresenterFace(face.id)}
-                      aria-pressed={selected}
-                      className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-center transition-colors ${
-                        selected
-                          ? "bg-teal-700 border-teal-700 text-white"
-                          : "bg-white border-slate-200 text-slate-800 hover:border-teal-400"
-                      }`}
-                    >
-                      <span className="block text-xs font-semibold leading-tight">
-                        {face.name}
-                      </span>
-                      <span
-                        className={`block text-[10px] leading-tight truncate ${
-                          selected ? "text-teal-100" : "text-slate-500"
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Presenter Avatar
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {PRESET_SIMLI_FACES.map((face) => {
+                    const selected = simliFaceId === face.id;
+                    return (
+                      <button
+                        key={face.id}
+                        type="button"
+                        onClick={() => onSelectPresenterFace(face.id)}
+                        aria-pressed={selected}
+                        className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-center transition-colors ${
+                          selected
+                            ? "bg-teal-700 border-teal-700 text-white"
+                            : "bg-white border-slate-200 text-slate-800 hover:border-teal-400"
                         }`}
                       >
-                        {face.role}
-                      </span>
-                    </button>
-                  );
-                })}
+                        <span className="block text-xs font-semibold leading-tight">
+                          {face.name}
+                        </span>
+                        <span
+                          className={`block text-[10px] leading-tight truncate ${
+                            selected ? "text-teal-100" : "text-slate-500"
+                          }`}
+                        >
+                          {face.gender === "male" ? "Male" : "Female"}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                  Speaking Voice
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {VOICE_PRESETS.map((voice) => {
+                    const selected = voiceName === voice.name;
+                    return (
+                      <button
+                        key={voice.name}
+                        type="button"
+                        onClick={() => onSelectVoice(voice.name)}
+                        aria-pressed={selected}
+                        className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-center transition-colors ${
+                          selected
+                            ? "bg-slate-900 border-slate-900 text-white"
+                            : "bg-white border-slate-200 text-slate-800 hover:border-slate-400"
+                        }`}
+                      >
+                        <span className="block text-xs font-semibold leading-tight">
+                          {voice.label}
+                        </span>
+                        <span
+                          className={`block text-[10px] leading-tight truncate ${
+                            selected ? "text-slate-300" : "text-slate-500"
+                          }`}
+                        >
+                          {voice.tone}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {!activePresenter && (
@@ -774,7 +820,7 @@ export function VideoCallStage({
               FrontDesk
             </span>
             <span className="hidden sm:inline text-xs font-medium text-white/85 whitespace-nowrap truncate">
-              · {showSimliVideo ? `Live ${activePresenterName}` : simliState === "connecting" ? `Starting ${activePresenterName}...` : currentMission.title}
+              · {showSimliVideo ? `Live ${activePresenterName} · ${voiceName}` : simliState === "connecting" ? `Starting ${activePresenterName}...` : `${activePresenterName} · ${voiceName}`}
             </span>
           </div>
 

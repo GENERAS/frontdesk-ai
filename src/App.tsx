@@ -2,13 +2,19 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiSettingsDrawer } from "./components/ApiSettingsDrawer";
 import { VideoCallStage, type ActivePipFeed } from "./components/VideoCallStage";
 import { useLiveSession } from "./hooks/useLiveSession";
-import { useSimliPresenter } from "./hooks/useSimliPresenter";
+import {
+  DEFAULT_MALE_FACE_ID,
+  DEFAULT_VOICE_NAME,
+  PRESET_SIMLI_FACES,
+  useSimliPresenter,
+} from "./hooks/useSimliPresenter";
 import type {
   ApiSettingsConfig,
   AppMode,
   BlackboardLesson,
   BlackboardQuiz,
   CopilotState,
+  GeminiVoiceName,
   LanguageCode,
   MissionId,
   ServerConfigStatus,
@@ -19,7 +25,60 @@ import {
 } from "./utils/screenCapture";
 import { getApiUrl } from "./utils/backendUrl";
 
-const DEFAULT_FACE_ID = "14c60d62-6ebf-424d-b626-1f4f91c33b04";
+const PRESENTER_PREFS_KEY = "frontdesk_presenter_prefs_v1";
+
+function loadSavedPresenterPrefs(): {
+  simliFaceId: string;
+  voiceName: GeminiVoiceName;
+} {
+  try {
+    const raw = window.localStorage.getItem(PRESENTER_PREFS_KEY);
+    if (!raw) {
+      return {
+        simliFaceId: DEFAULT_MALE_FACE_ID,
+        voiceName: DEFAULT_VOICE_NAME,
+      };
+    }
+    const parsed = JSON.parse(raw) as {
+      simliFaceId?: string;
+      voiceName?: GeminiVoiceName;
+    };
+    const validVoices = new Set<GeminiVoiceName>([
+      "Orus",
+      "Charon",
+      "Puck",
+      "Kore",
+      "Aoede",
+      "Zephyr",
+    ]);
+    return {
+      simliFaceId:
+        typeof parsed.simliFaceId === "string" && parsed.simliFaceId.trim()
+          ? parsed.simliFaceId.trim()
+          : DEFAULT_MALE_FACE_ID,
+      voiceName:
+        parsed.voiceName && validVoices.has(parsed.voiceName)
+          ? parsed.voiceName
+          : DEFAULT_VOICE_NAME,
+    };
+  } catch {
+    return {
+      simliFaceId: DEFAULT_MALE_FACE_ID,
+      voiceName: DEFAULT_VOICE_NAME,
+    };
+  }
+}
+
+function savePresenterPrefs(simliFaceId: string, voiceName: GeminiVoiceName) {
+  try {
+    window.localStorage.setItem(
+      PRESENTER_PREFS_KEY,
+      JSON.stringify({ simliFaceId, voiceName })
+    );
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const PROACTIVE_GREETING_INSTRUCTION =
   "You just connected to a live video call. Look at the first video frame right now, greet the user warmly like a friend in 1 to 2 ultra-short sentences (under 15 words each), comment playfully on what you see, and ask one quick question.";
@@ -47,11 +106,15 @@ export default function App() {
   const [configStatus, setConfigStatus] = useState<ServerConfigStatus | null>(
     null
   );
-  const [apiSettings, setApiSettings] = useState<ApiSettingsConfig>({
-    simliFaceId: DEFAULT_FACE_ID,
-    simliApiKeyOverride: "",
-    ijwiLabApiKeyOverride: "",
-    enableSimliAvatar: true,
+  const [apiSettings, setApiSettings] = useState<ApiSettingsConfig>(() => {
+    const saved = loadSavedPresenterPrefs();
+    return {
+      simliFaceId: saved.simliFaceId,
+      voiceName: saved.voiceName,
+      simliApiKeyOverride: "",
+      ijwiLabApiKeyOverride: "",
+      enableSimliAvatar: true,
+    };
   });
 
   const [copilotState, setCopilotState] = useState<CopilotState | null>(null);
@@ -101,12 +164,6 @@ export default function App() {
       })
       .then((status: ServerConfigStatus) => {
         setConfigStatus(status);
-        if (status.defaultSimliFaceId) {
-          setApiSettings((prev) => ({
-            ...prev,
-            simliFaceId: status.defaultSimliFaceId,
-          }));
-        }
       })
       .catch(() => setConfigStatus(null));
   }, []);
@@ -638,16 +695,38 @@ export default function App() {
 
   const handleSelectPresenterFace = useCallback(
     (faceId: string) => {
+      const matchedPreset = PRESET_SIMLI_FACES.find((f) => f.id === faceId);
+      const nextVoice = matchedPreset?.defaultVoice ?? apiSettings.voiceName;
+      const voiceChanged = nextVoice !== apiSettings.voiceName;
+      savePresenterPrefs(faceId, nextVoice);
       setApiSettings((prev) => ({
         ...prev,
         simliFaceId: faceId,
+        voiceName: nextVoice,
         enableSimliAvatar: true,
       }));
+      if (voiceChanged) {
+        live.reconnectVoice(nextVoice);
+      }
       if (!dataSaverRef.current && isCallActiveRef.current) {
         void simli.startSimli(faceId, true);
       }
     },
-    [simli]
+    [apiSettings.voiceName, live, simli]
+  );
+
+  const handleSelectVoice = useCallback(
+    (nextVoice: GeminiVoiceName) => {
+      savePresenterPrefs(apiSettings.simliFaceId, nextVoice);
+      setApiSettings((prev) => ({
+        ...prev,
+        voiceName: nextVoice,
+      }));
+      if (nextVoice !== apiSettings.voiceName) {
+        live.reconnectVoice(nextVoice);
+      }
+    },
+    [apiSettings.simliFaceId, apiSettings.voiceName, live]
   );
 
   const handleReconnectPresenter = useCallback(() => {
@@ -684,7 +763,12 @@ export default function App() {
 
   const handleSaveSettings = useCallback(
     (next: ApiSettingsConfig, reconnectAvatar: boolean) => {
+      const voiceChanged = next.voiceName !== apiSettings.voiceName;
+      savePresenterPrefs(next.simliFaceId, next.voiceName);
       setApiSettings(next);
+      if (voiceChanged) {
+        live.reconnectVoice(next.voiceName);
+      }
       if (reconnectAvatar) {
         if (next.enableSimliAvatar && !dataSaver) {
           void simli.startSimli(next.simliFaceId, true);
@@ -693,7 +777,7 @@ export default function App() {
         }
       }
     },
-    [dataSaver, simli]
+    [apiSettings.voiceName, dataSaver, live, simli]
   );
 
   const handleMarkStepDone = useCallback(
@@ -815,8 +899,10 @@ export default function App() {
         simliSpeaking={simli.simliSpeaking}
         simliNote={simli.simliNote}
         simliFaceId={apiSettings.simliFaceId}
+        voiceName={apiSettings.voiceName}
         enableSimliAvatar={apiSettings.enableSimliAvatar}
         onSelectPresenterFace={handleSelectPresenterFace}
+        onSelectVoice={handleSelectVoice}
         onReconnectPresenter={handleReconnectPresenter}
         voiceNotice={live.voiceNotice}
         inputLevel={live.inputLevel}

@@ -89,6 +89,7 @@ export function useLiveSession({
   const dataSaverRef = useRef(dataSaver);
   const isSimliActiveRef = useRef(isSimliActive);
   const ijwiKeyRef = useRef(apiSettings.ijwiLabApiKeyOverride);
+  const voiceNameRef = useRef(apiSettings.voiceName);
   const connectingPromiseRef = useRef<Promise<WebSocket> | null>(null);
 
   // Parallel-fetch, ordered-playback pipeline for Kinyarwanda IjwiLab TTS
@@ -130,6 +131,11 @@ export function useLiveSession({
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
     ijwiKeyRef.current = apiSettings.ijwiLabApiKeyOverride;
+    if (voiceNameRef.current !== apiSettings.voiceName) {
+      voiceNameRef.current = apiSettings.voiceName;
+      // Clear cached micro-ack so next Kinyarwanda ack matches new voice gender
+      rwMicroAckCacheRef.current = null;
+    }
 
     // Reset exhaustion cache if the user provided a different IjwiLab key
     if (prevKey !== nextKey) {
@@ -159,6 +165,7 @@ export function useLiveSession({
     dataSaver,
     isSimliActive,
     apiSettings.ijwiLabApiKeyOverride,
+    apiSettings.voiceName,
   ]);
 
   useEffect(() => {
@@ -213,13 +220,19 @@ export function useLiveSession({
     }
     rwMicroAckWarmingRef.current = true;
     try {
+      const ijwiSpeakerId =
+        voiceNameRef.current === "Orus" ||
+        voiceNameRef.current === "Charon" ||
+        voiceNameRef.current === "Puck"
+          ? 1
+          : 0;
       const res = await fetch(getApiUrl("/api/ijwilab/tts"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           text: "Yego.",
           lang: "rw",
-          speakerId: 0,
+          speakerId: ijwiSpeakerId,
           apiKeyOverride: ijwiKeyRef.current.trim() || undefined,
         }),
       });
@@ -373,13 +386,19 @@ export function useLiveSession({
       // Return a result object instead of throwing so parallel fetches never trigger unhandled rejections
       const fetchPromise: Promise<FetchResult> = (async () => {
         try {
+          const ijwiSpeakerId =
+            voiceNameRef.current === "Orus" ||
+            voiceNameRef.current === "Charon" ||
+            voiceNameRef.current === "Puck"
+              ? 1
+              : 0;
           const res = await fetch(getApiUrl("/api/ijwilab/tts"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               text: cleanText,
               lang: "rw",
-              speakerId: 0,
+              speakerId: ijwiSpeakerId,
               apiKeyOverride: ijwiKeyRef.current.trim() || undefined,
             }),
             signal: controller.signal,
@@ -726,6 +745,7 @@ export function useLiveSession({
           mode: modeRef.current,
           language: languageRef.current,
           mission: missionRef.current,
+          voiceName: voiceNameRef.current,
         };
         ws.send(JSON.stringify(initMsg));
         setIsConnected(true);
@@ -956,6 +976,34 @@ export function useLiveSession({
     void ensureSession().catch(() => undefined);
   }, [ensureSession]);
 
+  const reconnectVoice = useCallback(
+    (nextVoice: ApiSettingsConfig["voiceName"]) => {
+      voiceNameRef.current = nextVoice;
+      rwMicroAckCacheRef.current = null;
+      const existing = wsRef.current;
+      if (
+        !existing ||
+        (existing.readyState !== WebSocket.OPEN &&
+          existing.readyState !== WebSocket.CONNECTING)
+      ) {
+        return;
+      }
+      abortPendingIjwiRequests();
+      playerRef.current?.interrupt();
+      callbacksRef.current.onClearSimliBuffer();
+      wsRef.current = null;
+      connectingPromiseRef.current = null;
+      try {
+        existing.close();
+      } catch {
+        // ignore close errors
+      }
+      setIsConnected(false);
+      void ensureSession().catch(() => undefined);
+    },
+    [abortPendingIjwiRequests, ensureSession]
+  );
+
   return {
     isConnected,
     isMicActive,
@@ -971,6 +1019,7 @@ export function useLiveSession({
     voiceNotice,
     ensureSession,
     prewarmSession,
+    reconnectVoice,
     disconnectSession,
     toggleMicrophone,
     startMicrophone,

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { LogLevel, SimliClient } from "simli-client";
-import type { ApiSettingsConfig } from "../types";
+import type { ApiSettingsConfig, GeminiVoiceName } from "../types";
 import { getApiUrl } from "../utils/backendUrl";
 
 export type SimliConnectionState =
@@ -15,16 +15,81 @@ export interface PresetSimliFace {
   name: string;
   role: string;
   id: string;
+  gender: "male" | "female";
+  defaultVoice: GeminiVoiceName;
+  ijwiSpeakerId: number;
 }
 
-export const PRESET_SIMLI_FACES: PresetSimliFace[] = [
-  { name: "Anna", role: "Warm guide", id: "14c60d62-6ebf-424d-b626-1f4f91c33b04" },
-  { name: "Zahra", role: "Direct & sharp", id: "a6d08e06-038a-4b32-84ae-b02e0f0f1140" },
-  { name: "Elena", role: "Calm coach", id: "80459b57-2d66-4ca7-8682-59e1c649bc53" },
-  { name: "Claire", role: "Bright helper", id: "5a83913c-411b-4afd-8432-b7d685e2aee6" },
-  { name: "Lukas", role: "Tech mentor", id: "a36d66df-a23d-4569-996b-d0e990019857" },
-  { name: "Mateo", role: "Friendly tutor", id: "99767950-9d68-4783-a305-9118006d3363" },
+export interface VoicePreset {
+  name: GeminiVoiceName;
+  label: string;
+  tone: string;
+  gender: "male" | "female";
+  ijwiSpeakerId: number;
+}
+
+export const VOICE_PRESETS: VoicePreset[] = [
+  { name: "Orus", label: "Orus", tone: "Steady male", gender: "male", ijwiSpeakerId: 1 },
+  { name: "Charon", label: "Charon", tone: "Calm deep male", gender: "male", ijwiSpeakerId: 1 },
+  { name: "Puck", label: "Puck", tone: "Upbeat male", gender: "male", ijwiSpeakerId: 1 },
+  { name: "Kore", label: "Kore", tone: "Warm female", gender: "female", ijwiSpeakerId: 0 },
+  { name: "Aoede", label: "Aoede", tone: "Natural female", gender: "female", ijwiSpeakerId: 0 },
+  { name: "Zephyr", label: "Zephyr", tone: "Bright female", gender: "female", ijwiSpeakerId: 0 },
 ];
+
+export const PRESET_SIMLI_FACES: PresetSimliFace[] = [
+  {
+    name: "Lukas",
+    role: "Male · Tech",
+    id: "a36d66df-a23d-4569-996b-d0e990019857",
+    gender: "male",
+    defaultVoice: "Orus",
+    ijwiSpeakerId: 1,
+  },
+  {
+    name: "Mateo",
+    role: "Male · Tutor",
+    id: "99767950-9d68-4783-a305-9118006d3363",
+    gender: "male",
+    defaultVoice: "Puck",
+    ijwiSpeakerId: 1,
+  },
+  {
+    name: "Anna",
+    role: "Female · Guide",
+    id: "14c60d62-6ebf-424d-b626-1f4f91c33b04",
+    gender: "female",
+    defaultVoice: "Kore",
+    ijwiSpeakerId: 0,
+  },
+  {
+    name: "Zahra",
+    role: "Female · Sharp",
+    id: "a6d08e06-038a-4b32-84ae-b02e0f0f1140",
+    gender: "female",
+    defaultVoice: "Aoede",
+    ijwiSpeakerId: 0,
+  },
+  {
+    name: "Elena",
+    role: "Female · Coach",
+    id: "80459b57-2d66-4ca7-8682-59e1c649bc53",
+    gender: "female",
+    defaultVoice: "Zephyr",
+    ijwiSpeakerId: 0,
+  },
+  {
+    name: "Claire",
+    role: "Female · Helper",
+    id: "5a83913c-411b-4afd-8432-b7d685e2aee6",
+    gender: "female",
+    defaultVoice: "Kore",
+    ijwiSpeakerId: 0,
+  },
+];
+
+export const DEFAULT_MALE_FACE_ID = PRESET_SIMLI_FACES[0].id;
+export const DEFAULT_VOICE_NAME: GeminiVoiceName = "Orus";
 
 interface UseSimliPresenterOptions {
   apiSettings: ApiSettingsConfig;
