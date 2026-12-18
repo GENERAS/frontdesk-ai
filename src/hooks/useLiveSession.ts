@@ -70,6 +70,7 @@ export function useLiveSession({
   const [microAckText, setMicroAckText] = useState<string | null>(null);
   const [voiceRouteMode, setVoiceRouteMode] =
     useState<VoiceRouteMode>("gemini-fallback");
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
   const playerRef = useRef<PcmAudioPlayer | null>(null);
@@ -89,6 +90,7 @@ export function useLiveSession({
   const rwTextBufferRef = useRef<string>("");
   const rwFallbackAudioQueueRef = useRef<string[]>([]);
   const rwTurnFailedRef = useRef<boolean>(false);
+  const rwDisabledKeyRef = useRef<string | null>(null);
   const rwPlaybackChainRef = useRef<Promise<void>>(Promise.resolve());
   const rwActiveControllersRef = useRef<Set<AbortController>>(new Set());
 
@@ -115,18 +117,29 @@ export function useLiveSession({
   }, [status]);
 
   useEffect(() => {
+    const prevKey = ijwiKeyRef.current.trim();
+    const nextKey = apiSettings.ijwiLabApiKeyOverride.trim();
     modeRef.current = mode;
     languageRef.current = language;
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
     ijwiKeyRef.current = apiSettings.ijwiLabApiKeyOverride;
 
+    // Reset exhaustion cache if the user provided a different IjwiLab key
+    if (prevKey !== nextKey) {
+      rwDisabledKeyRef.current = null;
+      rwTurnFailedRef.current = false;
+      setVoiceNotice(null);
+    }
+
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       const msg: ClientLiveMessage = { type: "context", mode, language };
       wsRef.current.send(JSON.stringify(msg));
     }
 
-    if (language === "rw") {
+    const ijwiDisabled =
+      rwDisabledKeyRef.current !== null && rwDisabledKeyRef.current === nextKey;
+    if (language === "rw" && !ijwiDisabled) {
       setVoiceRouteMode("simli-ijwilab");
     } else if (isSimliActive) {
       setVoiceRouteMode("simli-gemini");
@@ -171,8 +184,26 @@ export function useLiveSession({
     return () => cancelAnimationFrame(rafId);
   }, []);
 
+  const isIjwiDisabledForCurrentKey = useCallback(() => {
+    const currentKey = ijwiKeyRef.current.trim();
+    return rwDisabledKeyRef.current !== null && rwDisabledKeyRef.current === currentKey;
+  }, []);
+
+  const disableIjwiForCurrentKey = useCallback((reason: string) => {
+    rwDisabledKeyRef.current = ijwiKeyRef.current.trim();
+    rwTurnFailedRef.current = true;
+    setVoiceRouteMode(isSimliActiveRef.current ? "simli-gemini" : "gemini-fallback");
+    setVoiceNotice(reason);
+  }, []);
+
   const warmKinyarwandaMicroAck = useCallback(async () => {
-    if (rwMicroAckCacheRef.current || rwMicroAckWarmingRef.current) return;
+    if (
+      rwMicroAckCacheRef.current ||
+      rwMicroAckWarmingRef.current ||
+      isIjwiDisabledForCurrentKey()
+    ) {
+      return;
+    }
     rwMicroAckWarmingRef.current = true;
     try {
       const res = await fetch(getApiUrl("/api/ijwilab/tts"), {
@@ -185,7 +216,18 @@ export function useLiveSession({
           apiKeyOverride: ijwiKeyRef.current.trim() || undefined,
         }),
       });
-      if (!res.ok) return;
+      if (!res.ok) {
+        if (res.status === 402) {
+          disableIjwiForCurrentKey(
+            "IjwiLab TTS has 0 tokens remaining — using Gemini native voice automatically. Add a funded key in API Settings anytime."
+          );
+        } else if (res.status === 401 || res.status === 403) {
+          disableIjwiForCurrentKey(
+            "IjwiLab API key rejected — using Gemini native voice automatically."
+          );
+        }
+        return;
+      }
       const arr = await res.arrayBuffer();
       rwMicroAckCacheRef.current = await decodeAudioBlobTo16kPcm16(arr);
     } catch {
@@ -193,7 +235,7 @@ export function useLiveSession({
     } finally {
       rwMicroAckWarmingRef.current = false;
     }
-  }, []);
+  }, [disableIjwiForCurrentKey, isIjwiDisabledForCurrentKey]);
 
   const triggerVadMicroReaction = useCallback(() => {
     const now = performance.now();
@@ -298,6 +340,15 @@ export function useLiveSession({
    */
   const dispatchIjwiLabSentence = useCallback(
     (sentence: string) => {
+      if (isIjwiDisabledForCurrentKey()) {
+        if (rwFallbackAudioQueueRef.current.length > 0) {
+          const buffered = [...rwFallbackAudioQueueRef.current];
+          rwFallbackAudioQueueRef.current = [];
+          playGeminiNativeChunks(buffered);
+        }
+        return;
+      }
+
       const cleanText = sentence
         .replace(/[*_`#]/g, "")
         .replace(/\s+/g, " ")
@@ -307,8 +358,13 @@ export function useLiveSession({
       const controller = new AbortController();
       rwActiveControllersRef.current.add(controller);
 
-      // Start HTTP fetch + WAV-to-16kHz PCM decode immediately in parallel
-      const fetchPromise: Promise<DecodedTtsAudio | null> = (async () => {
+      type FetchResult =
+        | { status: "ok"; decoded: DecodedTtsAudio }
+        | { status: "aborted" }
+        | { status: "error"; httpStatus?: number; code?: string; message: string };
+
+      // Return a result object instead of throwing so parallel fetches never trigger unhandled rejections
+      const fetchPromise: Promise<FetchResult> = (async () => {
         try {
           const res = await fetch(getApiUrl("/api/ijwilab/tts"), {
             method: "POST",
@@ -322,13 +378,29 @@ export function useLiveSession({
             signal: controller.signal,
           });
           if (!res.ok) {
-            throw new Error(`IjwiLab TTS HTTP ${res.status}`);
+            let errBody: { code?: string; error?: string } | null = null;
+            try {
+              errBody = (await res.json()) as { code?: string; error?: string };
+            } catch {
+              errBody = null;
+            }
+            return {
+              status: "error",
+              httpStatus: res.status,
+              code: errBody?.code,
+              message: errBody?.error || `IjwiLab TTS HTTP ${res.status}`,
+            };
           }
           const arrayBuffer = await res.arrayBuffer();
-          return await decodeAudioBlobTo16kPcm16(arrayBuffer);
+          const decoded = await decodeAudioBlobTo16kPcm16(arrayBuffer);
+          return { status: "ok", decoded };
         } catch (err) {
-          if (controller.signal.aborted) return null;
-          throw err;
+          if (controller.signal.aborted) return { status: "aborted" };
+          return {
+            status: "error",
+            message:
+              err instanceof Error ? err.message : "IjwiLab TTS request failed",
+          };
         } finally {
           rwActiveControllersRef.current.delete(controller);
         }
@@ -337,41 +409,65 @@ export function useLiveSession({
       // Queue ONLY playback order so Sentence N+1 is already downloaded when Sentence N ends
       rwPlaybackChainRef.current = rwPlaybackChainRef.current.then(async () => {
         if (controller.signal.aborted || rwTurnFailedRef.current) return;
-        try {
-          const decoded = await fetchPromise;
-          if (!decoded || controller.signal.aborted) return;
+        const result = await fetchPromise;
+        if (result.status === "aborted" || controller.signal.aborted) return;
 
-          setVoiceRouteMode("simli-ijwilab");
-          setMicroAckText(null);
-          rwFallbackAudioQueueRef.current = [];
-          setStatus("explaining");
-
-          if (isSimliActiveRef.current) {
-            const sent = callbacksRef.current.onSendSimliPcm16(decoded.pcm16);
-            if (!sent) {
-              playerRef.current?.enqueueAudioBuffer(decoded.audioBuffer, () => {
-                setStatus((prev) => (prev === "explaining" ? "listening" : prev));
-              });
-            }
+        if (result.status === "error") {
+          if (
+            result.httpStatus === 402 ||
+            result.code === "insufficient_tokens"
+          ) {
+            disableIjwiForCurrentKey(
+              "IjwiLab TTS has 0 tokens remaining — using Gemini native voice automatically. Add a funded key in API Settings anytime."
+            );
+            abortPendingIjwiRequests();
+          } else if (result.httpStatus === 401 || result.httpStatus === 403) {
+            disableIjwiForCurrentKey(
+              "IjwiLab API key rejected — using Gemini native voice automatically."
+            );
+            abortPendingIjwiRequests();
           } else {
-            playerRef.current?.enqueueAudioBuffer(decoded.audioBuffer, () => {
-              setStatus((prev) => (prev === "explaining" ? "listening" : prev));
-            });
+            rwTurnFailedRef.current = true;
+            setVoiceRouteMode("gemini-fallback");
+            setVoiceNotice(
+              "IjwiLab TTS temporarily unavailable — switched to Gemini native voice."
+            );
           }
-        } catch (err) {
-          if (controller.signal.aborted) return;
-          console.warn("IjwiLab TTS fallback to Gemini native voice:", err);
-          rwTurnFailedRef.current = true;
-          setVoiceRouteMode("gemini-fallback");
+
           if (rwFallbackAudioQueueRef.current.length > 0) {
             const buffered = [...rwFallbackAudioQueueRef.current];
             rwFallbackAudioQueueRef.current = [];
             playGeminiNativeChunks(buffered);
           }
+          return;
+        }
+
+        const { decoded } = result;
+        setVoiceRouteMode("simli-ijwilab");
+        setMicroAckText(null);
+        rwFallbackAudioQueueRef.current = [];
+        setStatus("explaining");
+
+        if (isSimliActiveRef.current) {
+          const sent = callbacksRef.current.onSendSimliPcm16(decoded.pcm16);
+          if (!sent) {
+            playerRef.current?.enqueueAudioBuffer(decoded.audioBuffer, () => {
+              setStatus((prev) => (prev === "explaining" ? "listening" : prev));
+            });
+          }
+        } else {
+          playerRef.current?.enqueueAudioBuffer(decoded.audioBuffer, () => {
+            setStatus((prev) => (prev === "explaining" ? "listening" : prev));
+          });
         }
       });
     },
-    [playGeminiNativeChunks]
+    [
+      abortPendingIjwiRequests,
+      disableIjwiForCurrentKey,
+      isIjwiDisabledForCurrentKey,
+      playGeminiNativeChunks,
+    ]
   );
 
   const flushReadyRwSentences = useCallback(
@@ -634,7 +730,11 @@ export function useLiveSession({
               break;
             case "audio":
               setStatus("explaining");
-              if (languageRef.current === "rw" && !rwTurnFailedRef.current) {
+              if (
+                languageRef.current === "rw" &&
+                !rwTurnFailedRef.current &&
+                !isIjwiDisabledForCurrentKey()
+              ) {
                 rwFallbackAudioQueueRef.current.push(msg.data);
               } else {
                 playGeminiNativeChunks([msg.data]);
@@ -645,7 +745,7 @@ export function useLiveSession({
               break;
             case "outputTranscript":
               appendTranscript("assistant", msg.text);
-              if (languageRef.current === "rw") {
+              if (languageRef.current === "rw" && !isIjwiDisabledForCurrentKey()) {
                 rwTextBufferRef.current += msg.text;
                 flushReadyRwSentences(false);
               }
@@ -721,6 +821,7 @@ export function useLiveSession({
     appendTranscript,
     finalizeActiveTranscripts,
     flushReadyRwSentences,
+    isIjwiDisabledForCurrentKey,
     playGeminiNativeChunks,
     stopMicrophone,
     warmKinyarwandaMicroAck,
@@ -837,6 +938,7 @@ export function useLiveSession({
     isNodding,
     microAckText,
     voiceRouteMode,
+    voiceNotice,
     ensureSession,
     disconnectSession,
     toggleMicrophone,

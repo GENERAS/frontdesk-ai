@@ -592,6 +592,7 @@ export default function App() {
         simliState={simli.simliState}
         simliSpeaking={simli.simliSpeaking}
         simliNote={simli.simliNote}
+        voiceNotice={live.voiceNotice}
         inputLevel={live.inputLevel}
         outputLevel={live.outputLevel}
         isNodding={live.isNodding}

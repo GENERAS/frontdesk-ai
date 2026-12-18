@@ -64,6 +64,7 @@ interface VideoCallStageProps {
   simliState: SimliConnectionState;
   simliSpeaking: boolean;
   simliNote: string | null;
+  voiceNotice?: string | null;
   inputLevel: number;
   outputLevel: number;
   isNodding: boolean;
@@ -117,6 +118,7 @@ export function VideoCallStage({
   simliState,
   simliSpeaking,
   simliNote,
+  voiceNotice,
   inputLevel,
   outputLevel,
   isNodding,
@@ -842,6 +844,11 @@ export function VideoCallStage({
           {simliNote && !dataSaver && (
             <p className="text-xs text-slate-400 text-center">
               {simliNote}
+            </p>
+          )}
+          {voiceNotice && language === "rw" && (
+            <p className="text-xs text-amber-200/80 text-center">
+              {voiceNotice}
             </p>
           )}
         </div>

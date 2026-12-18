@@ -366,7 +366,38 @@ async function startServer() {
 
       if (!ttsResponse.ok) {
         const errText = await ttsResponse.text().catch(() => "");
+        let parsedErr: { error?: string; code?: string } | null = null;
+        try {
+          parsedErr = JSON.parse(errText) as { error?: string; code?: string };
+        } catch {
+          parsedErr = null;
+        }
+
+        if (
+          ttsResponse.status === 402 ||
+          parsedErr?.code === "insufficient_tokens"
+        ) {
+          res.status(402).json({
+            code: "insufficient_tokens",
+            error:
+              parsedErr?.error ||
+              "IjwiLab TTS token balance is empty. Falling back to Gemini native voice automatically.",
+          });
+          return;
+        }
+
+        if (ttsResponse.status === 401 || ttsResponse.status === 403) {
+          res.status(ttsResponse.status).json({
+            code: "invalid_api_key",
+            error:
+              parsedErr?.error ||
+              "IjwiLab API key was rejected. Falling back to Gemini native voice automatically.",
+          });
+          return;
+        }
+
         res.status(502).json({
+          code: parsedErr?.code || "ijwilab_error",
           error: `IjwiLab TTS error (${ttsResponse.status}): ${errText.slice(0, 180)}`,
         });
         return;
