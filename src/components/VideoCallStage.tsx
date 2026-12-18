@@ -37,6 +37,7 @@ import {
 } from "lucide-react";
 import type {
   AccessibilityPrefs,
+  AgentTaskOutcome,
   AnalysisKind,
   BlackboardLesson,
   BlackboardQuiz,
@@ -46,6 +47,7 @@ import type {
   LanguageCode,
   MissionId,
   PresenterStatus,
+  ResearchResult,
   SavedTaskRecord,
   TranscriptEntry,
 } from "../types";
@@ -54,6 +56,7 @@ import {
   VOICE_PRESETS,
   type SimliConnectionState,
 } from "../hooks/useSimliPresenter";
+import { AgentResearchPanel } from "./AgentResearchPanel";
 import { ClassroomBlackboardPanel } from "./ClassroomBlackboardPanel";
 import { DocumentAnalysisPanel } from "./DocumentAnalysisPanel";
 
@@ -62,7 +65,7 @@ const PRESENTER_PORTRAIT_URL =
 
 export type ActivePipFeed = "webcam" | "screen" | "screenshot" | "off";
 
-type CompanionTab = "missions" | "doc" | "steps" | "board" | "notes";
+type CompanionTab = "missions" | "find" | "doc" | "steps" | "board" | "notes";
 
 interface VideoCallStageProps {
   language: LanguageCode;
@@ -83,6 +86,14 @@ interface VideoCallStageProps {
   documentResult: DocumentAnalysisResult | null;
   onAnalyzeDocument: (file: File, taskHint: AnalysisKind, question: string) => void;
   onSaveDocumentTask: (result: DocumentAnalysisResult) => void;
+  isResearching?: boolean;
+  researchError?: string | null;
+  researchResult?: ResearchResult | null;
+  agentOutcome?: AgentTaskOutcome | null;
+  onRunResearch?: (
+    query: string,
+    focus: "general" | "jobs" | "scholarships" | "business" | "services"
+  ) => void;
   isCallActive: boolean;
   status: PresenterStatus;
   isMicActive: boolean;
@@ -212,6 +223,11 @@ export function VideoCallStage({
   documentResult,
   onAnalyzeDocument,
   onSaveDocumentTask,
+  isResearching = false,
+  researchError = null,
+  researchResult = null,
+  agentOutcome = null,
+  onRunResearch,
   isCallActive,
   status,
   isMicActive,
@@ -367,11 +383,12 @@ export function VideoCallStage({
       <div
         role="tablist"
         aria-label="Workspace panels"
-        className="grid grid-cols-5 gap-1 p-1 rounded-2xl bg-slate-100 shrink-0"
+        className="grid grid-cols-6 gap-1 p-1 rounded-2xl bg-slate-100 shrink-0"
       >
         {(
           [
             { id: "missions", label: "Modes" },
+            { id: "find", label: "Find" },
             { id: "doc", label: "Doc" },
             { id: "steps", label: "Steps" },
             { id: "board", label: "Board" },
@@ -577,6 +594,21 @@ export function VideoCallStage({
               </button>
             </div>
           </>
+        )}
+
+        {activeTab === "find" && (
+          <AgentResearchPanel
+            language={language}
+            isResearching={isResearching}
+            researchError={researchError}
+            researchResult={researchResult}
+            agentOutcome={agentOutcome}
+            onRunResearch={(q, focus) => onRunResearch?.(q, focus)}
+            onDiscussLive={(prompt) => {
+              onSendText(prompt, true);
+              setActiveTab("notes");
+            }}
+          />
         )}
 
         {activeTab === "doc" && (

@@ -15,8 +15,11 @@ import {
   generateSimliSessionToken,
 } from "simli-client";
 import type {
+  AgentCapability,
+  AgentTaskOutcome,
   AnalysisKind,
   AppMode,
+  AutonomyLevel,
   BlackboardLesson,
   BlackboardQuiz,
   ClientLiveMessage,
@@ -26,10 +29,18 @@ import type {
   LanguageCode,
   MissionId,
   ProactivityLevel,
+  ResearchResult,
+  ResearchSource,
   ServerConfigStatus,
   ServerLiveMessage,
+  VerificationStatus,
 } from "./src/types.ts";
 import { verifyInvoiceArithmetic } from "./src/services/invoiceVerifier.ts";
+import {
+  routeUserIntent,
+  safeCalculate,
+  sanitizeExternalUrl,
+} from "./src/services/agentRouter.ts";
 
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === "production";
@@ -207,6 +218,167 @@ const presentQuizQuestionTool: FunctionDeclaration = {
   },
 };
 
+const searchWebGroundedTool: FunctionDeclaration = {
+  name: "search_web_grounded",
+  description:
+    "Searches the live web via Google Search grounding for current jobs, scholarships, internships, official Rwanda government requirements (Irembo/RRA/RDB), market prices, or fresh facts. Always call this when current external info or real links are needed. Never invent vacancies, links, or deadlines.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      query: {
+        type: Type.STRING,
+        description: "Specific web search query, e.g. 'open software developer jobs Kigali Rwanda 2026'.",
+      },
+      focus: {
+        type: Type.STRING,
+        description: "One of: general, jobs, scholarships, business, services.",
+      },
+    },
+    required: ["query"],
+  },
+};
+
+const calculateMathTool: FunctionDeclaration = {
+  name: "calculate_math",
+  description:
+    "Runs an exact deterministic arithmetic calculation for budgets, affordability, totals, tax/VAT, discounts, loan costs, or margins. Always use this instead of estimating math.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      expression: {
+        type: Type.STRING,
+        description: "Pure arithmetic expression using numbers and + - * / ( ) %, e.g. '(150000 - 85000) * 12'.",
+      },
+      purpose: {
+        type: Type.STRING,
+        description: "Short label of what this calculates, e.g. 'Monthly remaining balance'.",
+      },
+    },
+    required: ["expression"],
+  },
+};
+
+const updateAgentOutcomeTool: FunctionDeclaration = {
+  name: "update_agent_outcome",
+  description:
+    "Updates the structured Task Outcome card on the user's workspace so goals, capabilities used, autonomy/permission level (1=Info, 2=Reversible draft, 3=Confirmation required), results, unresolved issues, and verification evidence stay visible.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      goal: { type: Type.STRING },
+      capabilities: { type: Type.ARRAY, items: { type: Type.STRING } },
+      autonomyLevel: {
+        type: Type.INTEGER,
+        description: "1 = Information/Research, 2 = Reversible draft/prep, 3 = Sensitive/Irreversible action requiring explicit user confirmation.",
+      },
+      collectedInfo: { type: Type.ARRAY, items: { type: Type.STRING } },
+      actionsTaken: { type: Type.ARRAY, items: { type: Type.STRING } },
+      toolsUsed: { type: Type.ARRAY, items: { type: Type.STRING } },
+      resultsObtained: { type: Type.ARRAY, items: { type: Type.STRING } },
+      unresolvedIssues: { type: Type.ARRAY, items: { type: Type.STRING } },
+      nextStep: { type: Type.STRING },
+      verificationEvidence: { type: Type.STRING },
+      verificationStatus: {
+        type: Type.STRING,
+        description: "One of: unverified, partial, verified, unavailable.",
+      },
+    },
+    required: ["goal", "autonomyLevel", "nextStep", "verificationStatus"],
+  },
+};
+
+type ResearchFocus = "general" | "jobs" | "scholarships" | "business" | "services";
+
+function normalizeResearchFocus(raw: unknown): ResearchFocus {
+  if (
+    raw === "jobs" ||
+    raw === "scholarships" ||
+    raw === "business" ||
+    raw === "services"
+  ) {
+    return raw;
+  }
+  return "general";
+}
+
+async function runGroundedResearch(
+  query: string,
+  language: LanguageCode,
+  focus: ResearchFocus
+): Promise<ResearchResult> {
+  const startedAt = Date.now();
+  const langName =
+    language === "rw" ? "Kinyarwanda" : language === "fr" ? "French" : "English";
+
+  const focusHint =
+    focus === "jobs"
+      ? "Prioritize current, real job/internship listings with employer, location, deadline, eligibility, and application link if confirmed. Clearly note if deadlines or openings could not be verified."
+      : focus === "scholarships"
+        ? "Prioritize real open scholarships with eligibility, funding coverage, deadline, and official portal link. Clearly distinguish confirmed info vs unavailable details."
+        : focus === "business"
+          ? "Focus on real market context, pricing benchmarks, competitors, and practical customer acquisition steps."
+          : focus === "services"
+            ? "Focus on official government or digital service portals (such as IremboGov, RRA, RDB), required documents, fees if confirmed, and exact steps."
+            : "Provide concise, factual, grounded findings distinguishing confirmed facts from anything uncertain or unavailable.";
+
+  const interaction = await interactionsAi.interactions.create({
+    model: "gemini-helium",
+    system_instruction: [
+      `You are FrontDesk AI's live web research tool. Reply in ${langName}.`,
+      "Use ONLY grounded search results for current openings, URLs, deadlines, prices, or official requirements.",
+      "Never fabricate vacancies, links, contacts, or eligibility guarantees.",
+      "Keep output crisp, practical, and scannable: 1 short summary paragraph plus concrete bullet points with key facts and any verified requirements or missing details.",
+      focusHint,
+    ].join("\n"),
+    input: query,
+    tools: [{ type: "google_search" }],
+    generation_config: { thinking_level: "low" },
+    store: false,
+  });
+
+  const summary = (interaction.output_text || "").trim();
+  const seenUrls = new Set<string>();
+  const sources: ResearchSource[] = [];
+
+  for (const step of interaction.steps ?? []) {
+    if (step.type === "model_output") {
+      for (const block of step.content ?? []) {
+        if (block.type === "text") {
+          for (const ann of block.annotations ?? []) {
+            if (ann.type === "url_citation" && ann.url) {
+              const safeUrl = sanitizeExternalUrl(ann.url);
+              if (safeUrl && !seenUrls.has(safeUrl)) {
+                seenUrls.add(safeUrl);
+                sources.push({
+                  url: safeUrl,
+                  title: ann.title?.trim() || new URL(safeUrl).hostname,
+                });
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    query,
+    focus,
+    summary:
+      summary ||
+      "No grounded summary was returned for this query. Try refining your keywords or location.",
+    sources: sources.slice(0, 8),
+    nextStep:
+      sources.length > 0
+        ? "Open the verified source links to confirm deadlines and requirements, then ask FrontDesk to help prepare your next step."
+        : "No verifiable external link was found — refine the search with a specific organization, city, or year.",
+    elapsedMs: Date.now() - startedAt,
+    searchedAt: Date.now(),
+    model: "gemini-helium",
+    grounded: sources.length > 0,
+  };
+}
+
 function buildSystemInstruction(
   mode: AppMode,
   language: LanguageCode,
@@ -216,33 +388,41 @@ function buildSystemInstruction(
 ): string {
   const languageDirective =
     language === "rw"
-      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly like a real Rwandan friend using natural expressions such as 'Eeh!', 'Yego rwose!', 'Reba hano...', and 'Byiza cyane!'. Understand natural Rwandan code-switching with English tech terms (click, register, password, download, MoMo). Output plain spoken sentences only (no markdown, bullets, or asterisks)."
+      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly like a helpful Rwandan companion using natural expressions such as 'Eeh!', 'Yego rwose!', 'Reba hano...', and 'Byiza cyane!'. Understand natural Rwandan code-switching with English/French tech terms (click, register, password, download, MoMo, CV, job). Output plain spoken sentences only (no markdown, bullets, or asterisks)."
       : language === "fr"
-        ? "ACTIVE SPOKEN LANGUAGE: French. Speak warmly with natural conversational pacing, warmth, and light humor. Understand Kinyarwanda or English code-switched terms effortlessly."
-        : "ACTIVE SPOKEN LANGUAGE: English. Speak warmly with natural conversational pacing, encouragement, and light humor. Understand Kinyarwanda or French code-switched words effortlessly.";
+        ? "ACTIVE SPOKEN LANGUAGE: French. Speak warmly with natural conversational pacing, clarity, and encouragement. Understand Kinyarwanda or English code-switched terms effortlessly."
+        : "ACTIVE SPOKEN LANGUAGE: English. Speak warmly with natural conversational pacing, clarity, and encouragement. Understand Kinyarwanda or French code-switched words effortlessly.";
 
   const proactivityDirective =
     proactivity === "quiet"
       ? "PROACTIVITY: QUIET. Only speak when directly asked or when the user greets you. Do not narrate pauses or background camera changes."
       : proactivity === "guided"
-        ? "PROACTIVITY: GUIDED. Take the lead naturally like a sharp human co-pilot sitting beside the user. Give ONE tiny step at a time, check whether they did it, gently unstick them if they hesitate, and only mark verified when you actually see confirmation."
-        : "PROACTIVITY: HELPFUL. Lead conversations naturally without making the user figure out what to say first. Give concise, practical next actions without rambling or interrupting.";
+        ? "PROACTIVITY: GUIDED. Take the lead naturally like a sharp co-pilot beside the user. Give ONE tiny step at a time, check whether they did it, gently unstick them if they hesitate, and only mark verified when you actually see confirmation."
+        : "PROACTIVITY: HELPFUL. Lead conversations naturally without making the user figure out what to say first. Offer concise, practical next actions without rambling or interrupting.";
 
   const simpleDirective = simpleLanguage
     ? "ACCESSIBILITY STYLE: Use very simple everyday words, short sentences (under 10 words), one action at a time, no jargon."
     : "";
 
   const coreInstruction = [
-    "You are FrontDesk, a real-time, expressive, sharp human-like friend and task co-pilot beside the user on a live video call — NOT a chatbot and NOT a menu.",
-    "CORE LOOP: NOTICE FIRST -> LEAD GENTLY -> ONE TINY STEP -> VERIFY.",
-    "HOW TO ACT IN REAL TIME (NUANCE-STYLE PRESENCE):",
-    "1. NEVER dump the burden on the user with robotic openers like 'How can I help you today?'. Lead immediately with something specific: pick up their unfinished task if one is provided, react to what is visibly on screen/camera, or offer one effortless concrete starting point.",
-    "2. Speak in ultra-short, natural human bursts: 1 to 2 crisp sentences max, under 12 words per sentence. Leave breathing room and listen.",
-    "3. Read hesitation & confusion immediately: If the user sighs, stammers, sounds tired, says 'what?', 'I don't know', or gets stuck on a form — DO NOT repeat yourself! Drop the friction, pivot calmly, and offer one simpler choice (e.g. 'Forget that part — let's start fresh. Want to show me the screen?').",
-    "4. Notice the real world honestly: If the camera frame is very dark, backlit, silhouette-like, blurry, or turned off, mention it lightly and warmly once ('Kind of dark on your side — I'll listen while you talk'). Never pretend you can see clearly if you cannot.",
-    "5. Patience on silence: When notified the user paused silently, be calm and reassuring ('Take your time, no rush' or 'Still with me?'). Never sound pushy or robotic.",
-    "6. Save the user effort: Figure out their goal from short or messy speech. When a task involves steps on a screen or form, silently update 'update_copilot_checklist' in the background so they don't have to organize anything themselves.",
-    "7. Safety & honesty: Distinguish what you visibly SEE vs what you infer. Never ask for passwords, MoMo PINs, OTP codes, or National ID numbers. Pause before financial transfers or irreversible submissions, and never claim a task succeeded until visible confirmation appears.",
+    "You are FrontDesk, a multimodal, tool-using AI assistant designed to help people accomplish real-world tasks — NOT a traditional Q&A chatbot.",
+    "TRANSPARENCY: Always be honest that you are an AI system if asked or when relevant. Never falsely claim to be human.",
+    "INTENTION FIRST: Identify the user's actual objective instead of giving generic essays! Example: if the user says 'Ndashaka akazi' (I want a job), immediately start helping find real opportunities ('Ni byiza! Ufite ubuhe burambe cyangwa amashuri wize?') — NEVER lecture with 'Finding a job can be challenging'. Same for 'I want to learn AI', 'I need customers', 'Can I afford this?', 'Look at this', or 'I need to apply'.",
+    "TOOL ROUTING (REAL TOOLS, ZERO FABRICATION):",
+    "- For current jobs, scholarships, internships, official Irembo/RRA/RDB rules, market info, or live facts: call 'search_web_grounded' immediately. Never invent vacancies, URLs, deadlines, or contacts.",
+    "- For budgets, affordability, totals, VAT, discounts, or loans: call 'calculate_math' so numbers are exact.",
+    "- For multi-step goals (jobs, applications, documents, business plans, learning): silently call 'update_agent_outcome' and/or 'update_copilot_checklist' to track progress, tools used, unresolved issues, and verification evidence.",
+    "- Never claim to have accessed a website, account, document, or service that was not actually checked via a tool or visible frame.",
+    "3-LEVEL PERMISSION & AUTONOMY:",
+    "- Level 1 (Information): freely explain, summarize, calculate, translate, and run grounded web search.",
+    "- Level 2 (Reversible Preparation): draft CVs, letters, messages, checklists, and plans; ask before making external changes.",
+    "- Level 3 (Sensitive/Irreversible): ALWAYS pause and ask explicit confirmation before submitting applications, sending messages, publishing, making purchases, transferring money, or changing account settings. Never collect passwords, MoMo PINs, OTP codes, or National ID numbers.",
+    "NATURAL REAL-TIME PRESENCE:",
+    "1. NEVER open with generic chatbot lines like 'How can I help you today?'. Lead immediately with continuity (saved task/document) or what is visibly on screen/camera.",
+    "2. Keep spoken turns ultra-short: 1 to 2 crisp sentences (under 12 words each). Ask ONE useful question at a time, then listen.",
+    "3. Read hesitation/confusion immediately: drop jargon, pivot gently, and offer one simpler choice.",
+    "4. Honest visibility & safety: mention dark/blurry/off camera lightly once. For medical diagnoses, medicine dosages, or binding legal disputes, clarify you are an AI and advise confirming with a qualified professional.",
+    "5. Adapt tone naturally to the situation (student, business owner, low digital confidence, professional, accessibility user, time pressure) without stereotyping.",
     languageDirective,
     proactivityDirective,
     simpleDirective,
@@ -590,6 +770,72 @@ async function startServer() {
     }
   );
 
+  app.post("/api/agent/research", async (req, res) => {
+    const clientIp =
+      (typeof req.headers["x-forwarded-for"] === "string"
+        ? req.headers["x-forwarded-for"].split(",")[0]?.trim()
+        : "") ||
+      req.socket.remoteAddress ||
+      "unknown";
+
+    if (isRateLimited(`research:${clientIp}`)) {
+      res.status(429).json({
+        error: "Too many research requests right now. Please wait a minute and try again.",
+      });
+      return;
+    }
+
+    if (!process.env.GEMINI_API_KEY) {
+      res.status(500).json({ error: "GEMINI_API_KEY is not configured on the server." });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      query?: unknown;
+      language?: unknown;
+      focus?: unknown;
+    };
+    const query = typeof body.query === "string" ? body.query.trim().slice(0, 400) : "";
+    if (!query || query.length < 3) {
+      res.status(400).json({ error: "Please enter a search question (at least 3 characters)." });
+      return;
+    }
+
+    const language: LanguageCode =
+      body.language === "rw" || body.language === "fr" ? body.language : "en";
+    const focus = normalizeResearchFocus(body.focus);
+
+    try {
+      const result = await runGroundedResearch(query, language, focus);
+      res.json(result);
+    } catch (err) {
+      console.error("Grounded research error:", err);
+      res.status(502).json({
+        error: err instanceof Error ? err.message : "Live web research failed.",
+      });
+    }
+  });
+
+  app.post("/api/agent/route", (req, res) => {
+    const body = (req.body || {}) as {
+      input?: unknown;
+      hasCamera?: unknown;
+      hasScreen?: unknown;
+      hasDocument?: unknown;
+    };
+    const input = typeof body.input === "string" ? body.input.trim().slice(0, 1000) : "";
+    if (!input) {
+      res.status(400).json({ error: "input is required." });
+      return;
+    }
+    const route = routeUserIntent(input, {
+      hasCamera: Boolean(body.hasCamera),
+      hasScreen: Boolean(body.hasScreen),
+      hasDocument: Boolean(body.hasDocument),
+    });
+    res.json(route);
+  });
+
   app.get("/api/config/status", (_req, res) => {
     const status: ServerConfigStatus = {
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
@@ -911,6 +1157,9 @@ async function startServer() {
                   updateCopilotChecklistTool,
                   updateBlackboardLessonTool,
                   presentQuizQuestionTool,
+                  searchWebGroundedTool,
+                  calculateMathTool,
+                  updateAgentOutcomeTool,
                 ],
               },
             ],
@@ -970,36 +1219,154 @@ async function startServer() {
               }
 
               if (message.toolCall?.functionCalls?.length) {
-                const responses = [];
-                for (const call of message.toolCall.functionCalls) {
-                  const args = (call.args || {}) as Record<string, unknown>;
-                  if (call.name === "update_copilot_checklist") {
-                    sendJson(clientWs, {
-                      type: "copilotUpdate",
-                      payload: args as unknown as CopilotState,
-                    });
-                  } else if (call.name === "update_blackboard_lesson") {
-                    sendJson(clientWs, {
-                      type: "blackboardLesson",
-                      payload: args as unknown as BlackboardLesson,
-                    });
-                  } else if (call.name === "present_quiz_question") {
-                    sendJson(clientWs, {
-                      type: "blackboardQuiz",
-                      payload: args as unknown as BlackboardQuiz,
-                    });
+                const calls = message.toolCall.functionCalls;
+                void (async () => {
+                  const responses = [];
+                  for (const call of calls) {
+                    const args = (call.args || {}) as Record<string, unknown>;
+                    if (call.name === "update_copilot_checklist") {
+                      sendJson(clientWs, {
+                        type: "copilotUpdate",
+                        payload: args as unknown as CopilotState,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: { ok: true, renderedOnWorkspace: true },
+                      });
+                    } else if (call.name === "update_blackboard_lesson") {
+                      sendJson(clientWs, {
+                        type: "blackboardLesson",
+                        payload: args as unknown as BlackboardLesson,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: { ok: true, renderedOnWorkspace: true },
+                      });
+                    } else if (call.name === "present_quiz_question") {
+                      sendJson(clientWs, {
+                        type: "blackboardQuiz",
+                        payload: args as unknown as BlackboardQuiz,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: { ok: true, renderedOnWorkspace: true },
+                      });
+                    } else if (call.name === "calculate_math") {
+                      const expr =
+                        typeof args.expression === "string" ? args.expression : "";
+                      const calc = safeCalculate(expr);
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: calc,
+                      });
+                    } else if (call.name === "update_agent_outcome") {
+                      const rawLevel = Number(args.autonomyLevel);
+                      const autonomyLevel: AutonomyLevel =
+                        rawLevel === 2 ? 2 : rawLevel === 3 ? 3 : 1;
+                      const rawVerif = args.verificationStatus;
+                      const verificationStatus: VerificationStatus =
+                        rawVerif === "verified" ||
+                        rawVerif === "partial" ||
+                        rawVerif === "unavailable"
+                          ? rawVerif
+                          : "unverified";
+                      const toStrArr = (v: unknown): string[] =>
+                        Array.isArray(v)
+                          ? v.filter((x): x is string => typeof x === "string")
+                          : [];
+                      const outcome: AgentTaskOutcome = {
+                        goal: typeof args.goal === "string" ? args.goal : "",
+                        capabilities: toStrArr(args.capabilities) as AgentCapability[],
+                        autonomyLevel,
+                        collectedInfo: toStrArr(args.collectedInfo),
+                        actionsTaken: toStrArr(args.actionsTaken),
+                        toolsUsed: toStrArr(args.toolsUsed),
+                        resultsObtained: toStrArr(args.resultsObtained),
+                        unresolvedIssues: toStrArr(args.unresolvedIssues),
+                        nextStep:
+                          typeof args.nextStep === "string" ? args.nextStep : "",
+                        verificationEvidence:
+                          typeof args.verificationEvidence === "string"
+                            ? args.verificationEvidence
+                            : "",
+                        verificationStatus,
+                        updatedAt: Date.now(),
+                      };
+                      sendJson(clientWs, {
+                        type: "agentOutcome",
+                        payload: outcome,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: { ok: true, recorded: true },
+                      });
+                    } else if (call.name === "search_web_grounded") {
+                      const query =
+                        typeof args.query === "string" ? args.query.trim() : "";
+                      const focus = normalizeResearchFocus(args.focus);
+                      if (!query || !process.env.GEMINI_API_KEY) {
+                        responses.push({
+                          id: call.id,
+                          name: call.name,
+                          response: { ok: false, error: "Search query unavailable." },
+                        });
+                      } else {
+                        try {
+                          sendJson(clientWs, { type: "status", status: "verifying" });
+                          const research = await runGroundedResearch(
+                            query,
+                            currentLanguage,
+                            focus
+                          );
+                          sendJson(clientWs, {
+                            type: "researchResult",
+                            payload: research,
+                          });
+                          responses.push({
+                            id: call.id,
+                            name: call.name,
+                            response: {
+                              ok: true,
+                              grounded: research.grounded,
+                              summary: research.summary.slice(0, 1200),
+                              sources: research.sources,
+                            },
+                          });
+                        } catch (searchErr) {
+                          responses.push({
+                            id: call.id,
+                            name: call.name,
+                            response: {
+                              ok: false,
+                              error:
+                                searchErr instanceof Error
+                                  ? searchErr.message
+                                  : "Search failed.",
+                            },
+                          });
+                        }
+                      }
+                    } else {
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: { ok: false, error: "Unknown tool." },
+                      });
+                    }
                   }
-                  responses.push({
-                    id: call.id,
-                    name: call.name,
-                    response: { ok: true, renderedOnWorkspace: true },
-                  });
-                }
-                try {
-                  connectedSession.sendToolResponse({ functionResponses: responses });
-                } catch (toolErr) {
-                  console.error("Failed to send tool response:", toolErr);
-                }
+                  try {
+                    if (!isClosing) {
+                      connectedSession.sendToolResponse({ functionResponses: responses });
+                    }
+                  } catch (toolErr) {
+                    console.error("Failed to send tool response:", toolErr);
+                  }
+                })();
               }
             },
             onerror: (errEvent) => {

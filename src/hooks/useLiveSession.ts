@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
+  AgentTaskOutcome,
   ApiSettingsConfig,
   AppMode,
   BlackboardLesson,
@@ -10,6 +11,7 @@ import type {
   MissionId,
   PresenterStatus,
   ProactivityLevel,
+  ResearchResult,
   ServerLiveMessage,
   TranscriptEntry,
   VoiceRouteMode,
@@ -43,6 +45,8 @@ interface UseLiveSessionOptions {
   onCopilotUpdate: (update: CopilotState) => void;
   onBlackboardLesson: (lesson: BlackboardLesson) => void;
   onBlackboardQuiz: (quiz: BlackboardQuiz) => void;
+  onResearchResult?: (result: ResearchResult) => void;
+  onAgentOutcome?: (outcome: AgentTaskOutcome) => void;
 }
 
 interface DecodedTtsAudio {
@@ -65,6 +69,8 @@ export function useLiveSession({
   onCopilotUpdate,
   onBlackboardLesson,
   onBlackboardQuiz,
+  onResearchResult,
+  onAgentOutcome,
 }: UseLiveSessionOptions) {
   const [isConnected, setIsConnected] = useState(false);
   const [isMicActive, setIsMicActive] = useState(false);
@@ -126,6 +132,8 @@ export function useLiveSession({
     onCopilotUpdate,
     onBlackboardLesson,
     onBlackboardQuiz,
+    onResearchResult,
+    onAgentOutcome,
   });
 
   useEffect(() => {
@@ -197,6 +205,8 @@ export function useLiveSession({
       onCopilotUpdate,
       onBlackboardLesson,
       onBlackboardQuiz,
+      onResearchResult,
+      onAgentOutcome,
     };
   }, [
     onStartSimli,
@@ -205,6 +215,8 @@ export function useLiveSession({
     onCopilotUpdate,
     onBlackboardLesson,
     onBlackboardQuiz,
+    onResearchResult,
+    onAgentOutcome,
   ]);
 
   useEffect(() => {
@@ -843,6 +855,12 @@ export function useLiveSession({
               break;
             case "blackboardQuiz":
               callbacksRef.current.onBlackboardQuiz(msg.payload);
+              break;
+            case "researchResult":
+              callbacksRef.current.onResearchResult?.(msg.payload);
+              break;
+            case "agentOutcome":
+              callbacksRef.current.onAgentOutcome?.(msg.payload);
               break;
             case "error":
               setErrorMessage(msg.message);

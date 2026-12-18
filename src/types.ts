@@ -183,6 +183,62 @@ export interface BlackboardQuiz {
   explanation: string;
 }
 
+export type AgentCapability =
+  | "conversation"
+  | "web_research"
+  | "website_inspection"
+  | "image_understanding"
+  | "live_camera"
+  | "screen_analysis"
+  | "document_extraction"
+  | "math_calculation"
+  | "writing_draft"
+  | "translation"
+  | "scheduling"
+  | "external_integration"
+  | "browser_action"
+  | "human_professional";
+
+export type AutonomyLevel = 1 | 2 | 3;
+
+export type VerificationStatus =
+  | "unverified"
+  | "partial"
+  | "verified"
+  | "unavailable";
+
+export interface ResearchSource {
+  url: string;
+  title: string;
+}
+
+export interface ResearchResult {
+  query: string;
+  focus: "general" | "jobs" | "scholarships" | "business" | "services";
+  summary: string;
+  sources: ResearchSource[];
+  nextStep: string;
+  elapsedMs: number;
+  searchedAt: number;
+  model: string;
+  grounded: boolean;
+}
+
+export interface AgentTaskOutcome {
+  goal: string;
+  capabilities: AgentCapability[];
+  autonomyLevel: AutonomyLevel;
+  collectedInfo: string[];
+  actionsTaken: string[];
+  toolsUsed: string[];
+  resultsObtained: string[];
+  unresolvedIssues: string[];
+  nextStep: string;
+  verificationEvidence: string;
+  verificationStatus: VerificationStatus;
+  updatedAt: number;
+}
+
 export type ServerLiveMessage =
   | { type: "ready" }
   | { type: "status"; status: PresenterStatus }
@@ -194,6 +250,8 @@ export type ServerLiveMessage =
   | { type: "copilotUpdate"; payload: CopilotState }
   | { type: "blackboardLesson"; payload: BlackboardLesson }
   | { type: "blackboardQuiz"; payload: BlackboardQuiz }
+  | { type: "researchResult"; payload: ResearchResult }
+  | { type: "agentOutcome"; payload: AgentTaskOutcome }
   | { type: "error"; message: string };
 
 export type ClientLiveMessage =

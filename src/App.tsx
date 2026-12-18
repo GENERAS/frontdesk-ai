@@ -30,6 +30,7 @@ import {
 } from "./services/memoryService";
 import type {
   AccessibilityPrefs,
+  AgentTaskOutcome,
   AnalysisKind,
   ApiSettingsConfig,
   AppMode,
@@ -40,6 +41,7 @@ import type {
   GeminiVoiceName,
   LanguageCode,
   MissionId,
+  ResearchResult,
   SavedTaskRecord,
   ServerConfigStatus,
 } from "./types";
@@ -129,6 +131,14 @@ export default function App() {
   const [documentError, setDocumentError] = useState<string | null>(null);
   const [documentResult, setDocumentResult] =
     useState<DocumentAnalysisResult | null>(null);
+  const [isResearching, setIsResearching] = useState(false);
+  const [researchError, setResearchError] = useState<string | null>(null);
+  const [researchResult, setResearchResult] = useState<ResearchResult | null>(
+    null
+  );
+  const [agentOutcome, setAgentOutcome] = useState<AgentTaskOutcome | null>(
+    null
+  );
 
   const [isCallActive, setIsCallActive] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
@@ -246,6 +256,15 @@ export default function App() {
     setBlackboardQuiz(quiz);
   }, []);
 
+  const handleResearchResult = useCallback((result: ResearchResult) => {
+    setResearchResult(result);
+    setResearchError(null);
+  }, []);
+
+  const handleAgentOutcome = useCallback((outcome: AgentTaskOutcome) => {
+    setAgentOutcome(outcome);
+  }, []);
+
   const live = useLiveSession({
     mode,
     mission,
@@ -261,6 +280,8 @@ export default function App() {
     onCopilotUpdate: handleCopilotUpdate,
     onBlackboardLesson: handleBlackboardLesson,
     onBlackboardQuiz: handleBlackboardQuiz,
+    onResearchResult: handleResearchResult,
+    onAgentOutcome: handleAgentOutcome,
   });
 
   // Keep PiP <video> srcObject synchronized with active feed
@@ -1094,6 +1115,58 @@ export default function App() {
     }));
   }, []);
 
+  const handleRunResearch = useCallback(
+    async (
+      query: string,
+      focus: "general" | "jobs" | "scholarships" | "business" | "services"
+    ) => {
+      setIsResearching(true);
+      setResearchError(null);
+      try {
+        const res = await fetch(getApiUrl("/api/agent/research"), {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ query, language, focus }),
+        });
+        const data = (await res.json()) as Partial<ResearchResult> & {
+          error?: string;
+        };
+        if (!res.ok) {
+          throw new Error(data.error || `Research failed (HTTP ${res.status}).`);
+        }
+        const result = data as ResearchResult;
+        setResearchResult(result);
+        setAgentOutcome({
+          goal: query,
+          capabilities: ["web_research", "website_inspection"],
+          autonomyLevel: 1,
+          collectedInfo: [`Focus: ${focus}`],
+          actionsTaken: ["Executed Google Search grounded lookup"],
+          toolsUsed: ["search_web_grounded"],
+          resultsObtained: [
+            `Returned ${result.sources.length} source${result.sources.length === 1 ? "" : "s"} in ${(result.elapsedMs / 1000).toFixed(1)}s`,
+          ],
+          unresolvedIssues: result.grounded
+            ? ["Confirm exact deadlines and eligibility on the official source pages"]
+            : ["No verifiable external link was returned — refine search query"],
+          nextStep: result.nextStep,
+          verificationEvidence: result.grounded
+            ? `Grounded URL citations returned (${result.sources.length})`
+            : "No external URL citations returned",
+          verificationStatus: result.grounded ? "partial" : "unavailable",
+          updatedAt: Date.now(),
+        });
+      } catch (err) {
+        setResearchError(
+          err instanceof Error ? err.message : "Live web research failed."
+        );
+      } finally {
+        setIsResearching(false);
+      }
+    },
+    [language]
+  );
+
   const a11yClasses = [
     accessibilityPrefs.largeText ? "a11y-large-text" : "",
     accessibilityPrefs.largeControls ? "a11y-large-controls" : "",
@@ -1126,6 +1199,11 @@ export default function App() {
           void handleAnalyzeDocument(file, taskHint, question)
         }
         onSaveDocumentTask={handleSaveDocumentTask}
+        isResearching={isResearching}
+        researchError={researchError}
+        researchResult={researchResult}
+        agentOutcome={agentOutcome}
+        onRunResearch={(q, focus) => void handleRunResearch(q, focus)}
         isCallActive={isCallActive}
         status={live.status}
         isMicActive={live.isMicActive}
