@@ -82,8 +82,8 @@ export default function App() {
     dataSaverRef.current = dataSaver;
   }, [dataSaver]);
 
-  useEffect(() => {
-    fetch(getApiUrl("/api/config/status"))
+  const loadConfigStatus = useCallback(() => {
+    fetch(getApiUrl("/api/config/status"), { cache: "no-store" })
       .then((res) => {
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
@@ -97,8 +97,12 @@ export default function App() {
           }));
         }
       })
-      .catch(() => undefined);
+      .catch(() => setConfigStatus(null));
   }, []);
+
+  useEffect(() => {
+    loadConfigStatus();
+  }, [loadConfigStatus]);
 
   const simli = useSimliPresenter({
     apiSettings,
@@ -617,6 +621,10 @@ export default function App() {
         settings={apiSettings}
         onClose={() => setIsSettingsOpen(false)}
         onSave={handleSaveSettings}
+        onBackendUrlChange={() => {
+          live.clearError();
+          loadConfigStatus();
+        }}
       />
     </>
   );

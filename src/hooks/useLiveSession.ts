@@ -19,7 +19,12 @@ import {
   gemini24kBase64ToSimli16kPcm16,
   PcmAudioPlayer,
 } from "../utils/audio";
-import { getApiUrl, getLiveWsUrl } from "../utils/backendUrl";
+import {
+  getApiUrl,
+  getBackendUrlSource,
+  getEffectiveBackendOrigin,
+  getLiveWsUrl,
+} from "../utils/backendUrl";
 
 interface UseLiveSessionOptions {
   mode: AppMode;
@@ -547,8 +552,12 @@ export function useLiveSession({
       let didFail = false;
 
       const diagnoseConnectionFailure = async () => {
+        const backendOrigin = getEffectiveBackendOrigin();
+        const isSameOrigin = getBackendUrlSource() === "same-origin";
+        const healthUrl = getApiUrl("/api/health");
+
         try {
-          const healthRes = await fetch(getApiUrl("/api/health"));
+          const healthRes = await fetch(healthUrl, { cache: "no-store" });
           const text = await healthRes.text();
           let parsed: { ok?: boolean; hasApiKey?: boolean } | null = null;
           try {
@@ -556,22 +565,49 @@ export function useLiveSession({
           } catch {
             parsed = null;
           }
-          if (!healthRes.ok || !parsed?.ok) {
+
+          if (healthRes.status === 502 || healthRes.status === 503 || healthRes.status === 504) {
             setErrorMessage(
-              "Live voice backend is not running on this host. Static/serverless hosts like Vercel cannot run WebSocket servers — host this app on a Node server (Cloud Run, Render, Railway) or set VITE_BACKEND_URL."
+              `Backend at ${backendOrigin} returned HTTP ${healthRes.status} (it may be waking up or failed to start). Wait ~30 seconds and retry, or check your Render logs.`
             );
             return;
           }
+
+          if (!healthRes.ok || !parsed?.ok) {
+            if (isSameOrigin) {
+              setErrorMessage(
+                `No live voice backend found at ${backendOrigin} (HTTP ${healthRes.status}). If this UI is on Vercel, add your Render URL as VITE_BACKEND_URL in Vercel and redeploy—or paste it into API Settings.`
+              );
+            } else {
+              setErrorMessage(
+                `Backend at ${backendOrigin} returned HTTP ${healthRes.status} instead of JSON health status. Make sure Render is a Web Service running "npm start" (not a Static Site).`
+              );
+            }
+            return;
+          }
+
           if (parsed.hasApiKey === false) {
             setErrorMessage(
-              "GEMINI_API_KEY is missing on the hosted server. Add GEMINI_API_KEY to your server environment variables."
+              `GEMINI_API_KEY is missing on ${backendOrigin}. Add GEMINI_API_KEY in your Render environment variables and redeploy.`
             );
             return;
           }
+
+          setErrorMessage(
+            `Backend health check passed at ${backendOrigin}, but the live WebSocket (${getLiveWsUrl()}) failed to connect. Check Render logs and confirm WebSockets are allowed.`
+          );
+          return;
         } catch {
-          // Fall through to standard disconnect message if health check also failed
+          if (isSameOrigin) {
+            setErrorMessage(
+              `Could not reach ${backendOrigin}/api/health. Set your Render backend URL in VITE_BACKEND_URL (and redeploy Vercel) or paste it in API Settings.`
+            );
+          } else {
+            setErrorMessage(
+              `Could not reach backend at ${backendOrigin} (network or CORS error). Verify the Render URL is live, uses HTTPS, and is not sleeping.`
+            );
+          }
         }
-        setErrorMessage("Live connection interrupted. Please try reconnecting.");
       };
 
       ws.onopen = () => {

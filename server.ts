@@ -247,7 +247,11 @@ async function startServer() {
   });
 
   app.get("/api/health", (_req, res) => {
-    res.json({ ok: true, hasApiKey: Boolean(process.env.GEMINI_API_KEY) });
+    res.json({
+      ok: true,
+      service: "frontdesk-rwanda",
+      hasApiKey: Boolean(process.env.GEMINI_API_KEY),
+    });
   });
 
   app.get("/api/config/status", (_req, res) => {
@@ -426,7 +430,8 @@ async function startServer() {
 
   httpServer.on("upgrade", (request, socket, head) => {
     const reqUrl = new URL(request.url || "/", `http://${request.headers.host || "localhost"}`);
-    if (reqUrl.pathname === "/live") {
+    const pathname = reqUrl.pathname.replace(/\/+$/, "") || "/";
+    if (pathname === "/live") {
       wss.handleUpgrade(request, socket, head, (ws) => {
         wss.emit("connection", ws, request);
       });
