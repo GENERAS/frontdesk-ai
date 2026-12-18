@@ -1,5 +1,13 @@
 export type AppMode = "copilot" | "lecture";
 
+export type MissionId =
+  | "live"
+  | "guide"
+  | "scam"
+  | "read"
+  | "interview"
+  | "teach";
+
 export type LanguageCode = "rw" | "en" | "fr";
 
 export type PresenterStatus =
@@ -94,8 +102,8 @@ export type ServerLiveMessage =
   | { type: "error"; message: string };
 
 export type ClientLiveMessage =
-  | { type: "init"; mode: AppMode; language: LanguageCode }
+  | { type: "init"; mode: AppMode; language: LanguageCode; mission?: MissionId }
   | { type: "audio"; data: string }
   | { type: "video"; data: string }
   | { type: "text"; text: string }
-  | { type: "context"; mode: AppMode; language: LanguageCode };
+  | { type: "context"; mode: AppMode; language: LanguageCode; mission?: MissionId };

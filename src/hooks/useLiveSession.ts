@@ -7,6 +7,7 @@ import type {
   ClientLiveMessage,
   CopilotState,
   LanguageCode,
+  MissionId,
   PresenterStatus,
   ServerLiveMessage,
   TranscriptEntry,
@@ -28,6 +29,7 @@ import {
 
 interface UseLiveSessionOptions {
   mode: AppMode;
+  mission: MissionId;
   language: LanguageCode;
   dataSaver: boolean;
   apiSettings: ApiSettingsConfig;
@@ -47,6 +49,7 @@ interface DecodedTtsAudio {
 
 export function useLiveSession({
   mode,
+  mission,
   language,
   dataSaver,
   apiSettings,
@@ -81,10 +84,12 @@ export function useLiveSession({
   const isMicActiveRef = useRef(false);
   const statusRef = useRef<PresenterStatus>("ready");
   const modeRef = useRef(mode);
+  const missionRef = useRef(mission);
   const languageRef = useRef(language);
   const dataSaverRef = useRef(dataSaver);
   const isSimliActiveRef = useRef(isSimliActive);
   const ijwiKeyRef = useRef(apiSettings.ijwiLabApiKeyOverride);
+  const connectingPromiseRef = useRef<Promise<WebSocket> | null>(null);
 
   // Parallel-fetch, ordered-playback pipeline for Kinyarwanda IjwiLab TTS
   const rwTextBufferRef = useRef<string>("");
@@ -120,6 +125,7 @@ export function useLiveSession({
     const prevKey = ijwiKeyRef.current.trim();
     const nextKey = apiSettings.ijwiLabApiKeyOverride.trim();
     modeRef.current = mode;
+    missionRef.current = mission;
     languageRef.current = language;
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
@@ -133,7 +139,7 @@ export function useLiveSession({
     }
 
     if (wsRef.current?.readyState === WebSocket.OPEN) {
-      const msg: ClientLiveMessage = { type: "context", mode, language };
+      const msg: ClientLiveMessage = { type: "context", mode, language, mission };
       wsRef.current.send(JSON.stringify(msg));
     }
 
@@ -148,6 +154,7 @@ export function useLiveSession({
     }
   }, [
     mode,
+    mission,
     language,
     dataSaver,
     isSimliActive,
@@ -564,7 +571,8 @@ export function useLiveSession({
         const source = inputCtx.createMediaStreamSource(
           new MediaStream(stream.getAudioTracks())
         );
-        const processor = inputCtx.createScriptProcessor(4096, 1, 1);
+        // 1024 samples @ 16kHz = 64ms audio frames (4x faster than 4096 / 256ms)
+        const processor = inputCtx.createScriptProcessor(1024, 1, 1);
         processorRef.current = processor;
 
         source.connect(processor);
@@ -580,7 +588,7 @@ export function useLiveSession({
           const rms = computeRmsLevel(samples);
           setInputLevel(rms);
 
-          // Voice Activity Detection: >500ms silence after speech triggers instant nod + micro-ack
+          // Voice Activity Detection: >380ms silence after speech triggers instant nod + micro-ack
           const now = performance.now();
           if (rms > 0.085) {
             userIsSpeakingRef.current = true;
@@ -588,7 +596,7 @@ export function useLiveSession({
           } else if (
             userIsSpeakingRef.current &&
             rms < 0.045 &&
-            now - lastSpeechAtRef.current > 500
+            now - lastSpeechAtRef.current > 380
           ) {
             userIsSpeakingRef.current = false;
             if (
@@ -633,7 +641,11 @@ export function useLiveSession({
       return Promise.resolve(wsRef.current);
     }
 
-    return new Promise((resolve, reject) => {
+    if (connectingPromiseRef.current && wsRef.current?.readyState === WebSocket.CONNECTING) {
+      return connectingPromiseRef.current;
+    }
+
+    const promise = new Promise<WebSocket>((resolve, reject) => {
       if (!playerRef.current) {
         playerRef.current = new PcmAudioPlayer();
       }
@@ -708,10 +720,12 @@ export function useLiveSession({
 
       ws.onopen = () => {
         didOpen = true;
+        connectingPromiseRef.current = null;
         const initMsg: ClientLiveMessage = {
           type: "init",
           mode: modeRef.current,
           language: languageRef.current,
+          mission: missionRef.current,
         };
         ws.send(JSON.stringify(initMsg));
         setIsConnected(true);
@@ -795,6 +809,7 @@ export function useLiveSession({
       ws.onerror = () => {
         if (didFail) return;
         didFail = true;
+        connectingPromiseRef.current = null;
         setStatus("error");
         void diagnoseConnectionFailure();
         if (!didOpen) {
@@ -803,6 +818,7 @@ export function useLiveSession({
       };
 
       ws.onclose = (event) => {
+        connectingPromiseRef.current = null;
         setIsConnected(false);
         stopMicrophone();
         wsRef.current = null;
@@ -816,6 +832,9 @@ export function useLiveSession({
         }
       };
     });
+
+    connectingPromiseRef.current = promise;
+    return promise;
   }, [
     abortPendingIjwiRequests,
     appendTranscript,
@@ -926,6 +945,17 @@ export function useLiveSession({
     };
   }, [abortPendingIjwiRequests, stopMicrophone]);
 
+  const prewarmSession = useCallback(() => {
+    if (
+      wsRef.current &&
+      (wsRef.current.readyState === WebSocket.OPEN ||
+        wsRef.current.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    void ensureSession().catch(() => undefined);
+  }, [ensureSession]);
+
   return {
     isConnected,
     isMicActive,
@@ -940,6 +970,7 @@ export function useLiveSession({
     voiceRouteMode,
     voiceNotice,
     ensureSession,
+    prewarmSession,
     disconnectSession,
     toggleMicrophone,
     startMicrophone,

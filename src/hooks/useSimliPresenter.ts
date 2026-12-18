@@ -9,6 +9,23 @@ export type SimliConnectionState =
   | "connected"
   | "fallback";
 
+export type PresenterMotion = "idle" | "listening" | "speaking";
+
+export interface PresetSimliFace {
+  name: string;
+  role: string;
+  id: string;
+}
+
+export const PRESET_SIMLI_FACES: PresetSimliFace[] = [
+  { name: "Anna", role: "Warm guide", id: "14c60d62-6ebf-424d-b626-1f4f91c33b04" },
+  { name: "Zahra", role: "Direct & sharp", id: "a6d08e06-038a-4b32-84ae-b02e0f0f1140" },
+  { name: "Elena", role: "Calm coach", id: "80459b57-2d66-4ca7-8682-59e1c649bc53" },
+  { name: "Claire", role: "Bright helper", id: "5a83913c-411b-4afd-8432-b7d685e2aee6" },
+  { name: "Lukas", role: "Tech mentor", id: "a36d66df-a23d-4569-996b-d0e990019857" },
+  { name: "Mateo", role: "Friendly tutor", id: "99767950-9d68-4783-a305-9118006d3363" },
+];
+
 interface UseSimliPresenterOptions {
   apiSettings: ApiSettingsConfig;
   dataSaver: boolean;
@@ -27,161 +44,299 @@ export function useSimliPresenter({
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const clientRef = useRef<SimliClient | null>(null);
-  const connectingRef = useRef(false);
+  const activeRef = useRef(false);
+  const simliStateRef = useRef<SimliConnectionState>("idle");
+  const activeFaceIdRef = useRef<string>("");
+  const connectingPromiseRef = useRef<Promise<boolean> | null>(null);
+  const nodResetTimerRef = useRef<number | null>(null);
+  const lastMotionRef = useRef<PresenterMotion>("idle");
   const onSpeakingChangeRef = useRef(onSpeakingChange);
+  const settingsRef = useRef(apiSettings);
+  const dataSaverRef = useRef(dataSaver);
 
   useEffect(() => {
     onSpeakingChangeRef.current = onSpeakingChange;
   }, [onSpeakingChange]);
 
+  useEffect(() => {
+    settingsRef.current = apiSettings;
+    dataSaverRef.current = dataSaver;
+  }, [apiSettings, dataSaver]);
+
+  const setStateSynced = useCallback((next: SimliConnectionState) => {
+    simliStateRef.current = next;
+    activeRef.current = next === "connected";
+    setSimliState(next);
+  }, []);
+
+  const ensureMediaPlayback = useCallback(() => {
+    if (videoRef.current) {
+      void videoRef.current.play().catch(() => undefined);
+    }
+    if (audioRef.current) {
+      void audioRef.current.play().catch(() => undefined);
+    }
+  }, []);
+
   const stopSimli = useCallback(async () => {
-    connectingRef.current = false;
+    if (nodResetTimerRef.current) {
+      window.clearTimeout(nodResetTimerRef.current);
+      nodResetTimerRef.current = null;
+    }
+    connectingPromiseRef.current = null;
+    activeFaceIdRef.current = "";
+    activeRef.current = false;
     setSimliSpeaking(false);
     if (clientRef.current) {
+      const existing = clientRef.current;
+      clientRef.current = null;
       try {
-        await clientRef.current.stop();
+        await existing.stop();
       } catch {
         // ignore stop errors
       }
-      clientRef.current = null;
     }
-    setSimliState("idle");
+    setStateSynced("idle");
+  }, [setStateSynced]);
+
+  const startSimli = useCallback(
+    async (faceIdOverride?: string, forceRestart = false): Promise<boolean> => {
+      const currentSettings = settingsRef.current;
+      const targetFaceId = (
+        faceIdOverride ?? currentSettings.simliFaceId
+      ).trim();
+
+      if (dataSaverRef.current || !currentSettings.enableSimliAvatar) {
+        await stopSimli();
+        return false;
+      }
+
+      if (
+        !forceRestart &&
+        clientRef.current &&
+        activeRef.current &&
+        activeFaceIdRef.current === targetFaceId
+      ) {
+        ensureMediaPlayback();
+        return true;
+      }
+
+      if (!forceRestart && connectingPromiseRef.current) {
+        return connectingPromiseRef.current;
+      }
+
+      if (!targetFaceId) {
+        setSimliNote("No live presenter Face ID set — using portrait.");
+        setStateSynced("fallback");
+        return false;
+      }
+
+      if (!videoRef.current || !audioRef.current) {
+        setStateSynced("fallback");
+        return false;
+      }
+
+      if (forceRestart && clientRef.current) {
+        const previous = clientRef.current;
+        clientRef.current = null;
+        activeRef.current = false;
+        setSimliSpeaking(false);
+        await previous.stop().catch(() => undefined);
+      }
+
+      setStateSynced("connecting");
+      setSimliNote(null);
+
+      const orientation =
+        typeof window !== "undefined" && window.innerWidth < 768
+          ? "portrait"
+          : "landscape";
+
+      const connectPromise = (async (): Promise<boolean> => {
+        try {
+          const response = await fetch(getApiUrl("/api/simli/token"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              faceId: targetFaceId,
+              apiKeyOverride:
+                currentSettings.simliApiKeyOverride.trim() || undefined,
+              orientation,
+            }),
+          });
+
+          const rawText = await response.text();
+          let data: {
+            session_token?: string;
+            iceServers?: RTCIceServer[] | null;
+            error?: string;
+          } = {};
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            throw new Error(
+              "Live presenter server unavailable — switched to portrait."
+            );
+          }
+
+          if (!response.ok || !data.session_token) {
+            throw new Error(
+              data.error || "Unable to create live presenter session."
+            );
+          }
+
+          if (!videoRef.current || !audioRef.current) {
+            setStateSynced("fallback");
+            return false;
+          }
+
+          if (clientRef.current) {
+            await clientRef.current.stop().catch(() => undefined);
+            clientRef.current = null;
+          }
+
+          const client = new SimliClient(
+            data.session_token,
+            videoRef.current,
+            audioRef.current,
+            data.iceServers ?? null,
+            LogLevel.ERROR,
+            "livekit"
+          );
+
+          client.on("start", () => {
+            if (clientRef.current !== client) return;
+            activeFaceIdRef.current = targetFaceId;
+            setStateSynced("connected");
+            setSimliNote(null);
+            ensureMediaPlayback();
+          });
+
+          client.on("speaking", () => {
+            if (clientRef.current !== client) return;
+            setSimliSpeaking(true);
+            onSpeakingChangeRef.current?.(true);
+          });
+
+          client.on("silent", () => {
+            if (clientRef.current !== client) return;
+            setSimliSpeaking(false);
+            onSpeakingChangeRef.current?.(false);
+          });
+
+          client.on("stop", () => {
+            if (clientRef.current !== client) return;
+            activeRef.current = false;
+            setSimliSpeaking(false);
+            onSpeakingChangeRef.current?.(false);
+          });
+
+          client.on("error", (detail) => {
+            if (clientRef.current !== client) return;
+            setSimliNote(
+              detail || "Live video interrupted — tap Retry for live human."
+            );
+            setStateSynced("fallback");
+            setSimliSpeaking(false);
+          });
+
+          client.on("startup_error", (detail) => {
+            if (clientRef.current !== client) return;
+            setSimliNote(
+              detail || "Live human couldn't connect — tap Retry."
+            );
+            setStateSynced("fallback");
+            setSimliSpeaking(false);
+          });
+
+          clientRef.current = client;
+          await client.start();
+          if (clientRef.current !== client) return false;
+          activeFaceIdRef.current = targetFaceId;
+          setStateSynced("connected");
+          ensureMediaPlayback();
+          return true;
+        } catch (err) {
+          const msg =
+            err instanceof Error
+              ? err.message
+              : "Live presenter unavailable — tap Retry.";
+          setSimliNote(msg);
+          setStateSynced("fallback");
+          return false;
+        } finally {
+          connectingPromiseRef.current = null;
+        }
+      })();
+
+      connectingPromiseRef.current = connectPromise;
+      return connectPromise;
+    },
+    [ensureMediaPlayback, setStateSynced, stopSimli]
+  );
+
+  const waitUntilReady = useCallback(
+    async (timeoutMs = 1800): Promise<boolean> => {
+      if (activeRef.current && clientRef.current) return true;
+      const inflight = connectingPromiseRef.current;
+      if (!inflight) return false;
+      return Promise.race([
+        inflight,
+        new Promise<boolean>((resolve) =>
+          window.setTimeout(() => resolve(activeRef.current), timeoutMs)
+        ),
+      ]);
+    },
+    []
+  );
+
+  const setPresenterMotion = useCallback((motion: PresenterMotion) => {
+    const client = clientRef.current;
+    lastMotionRef.current = motion;
+    if (!client || !activeRef.current) return;
+    try {
+      if (motion === "listening") {
+        client.setCamera(
+          { zoom: 1.06, rot_x_off: -2.0, pos_y_off: 0.04 },
+          { lerpSeconds: 0.55 }
+        );
+      } else if (motion === "speaking") {
+        client.setCamera(
+          { zoom: 1.01, rot_x_off: 0, pos_y_off: 0 },
+          { lerpSeconds: 0.45 }
+        );
+      } else {
+        client.setCamera(null, { lerpSeconds: 0.65 });
+      }
+    } catch {
+      // Safe no-op on non-Trinity-2 custom faces
+    }
   }, []);
 
-  const startSimli = useCallback(async (): Promise<boolean> => {
-    if (dataSaver || !apiSettings.enableSimliAvatar) {
-      await stopSimli();
-      return false;
-    }
-
-    if (clientRef.current && simliState === "connected") {
-      return true;
-    }
-
-    if (connectingRef.current) {
-      return false;
-    }
-
-    if (!apiSettings.simliFaceId.trim()) {
-      setSimliNote("No Simli Face ID configured — using responsive studio presenter.");
-      setSimliState("fallback");
-      return false;
-    }
-
-    if (!videoRef.current || !audioRef.current) {
-      setSimliState("fallback");
-      return false;
-    }
-
-    connectingRef.current = true;
-    setSimliState("connecting");
-    setSimliNote(null);
-
+  const triggerNod = useCallback(() => {
+    const client = clientRef.current;
+    if (!client || !activeRef.current) return;
     try {
-      const response = await fetch(getApiUrl("/api/simli/token"), {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          faceId: apiSettings.simliFaceId.trim(),
-          apiKeyOverride: apiSettings.simliApiKeyOverride.trim() || undefined,
-        }),
-      });
-
-      const rawText = await response.text();
-      let data: {
-        session_token?: string;
-        iceServers?: RTCIceServer[] | null;
-        error?: string;
-      } = {};
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        throw new Error(
-          "Simli avatar service is unavailable on this host — using studio presenter."
-        );
-      }
-
-      if (!response.ok || !data.session_token) {
-        throw new Error(data.error || "Unable to create Simli session token.");
-      }
-
-      if (clientRef.current) {
-        await clientRef.current.stop().catch(() => undefined);
-        clientRef.current = null;
-      }
-
-      const client = new SimliClient(
-        data.session_token,
-        videoRef.current,
-        audioRef.current,
-        data.iceServers ?? null,
-        LogLevel.ERROR,
-        "livekit"
+      client.setCamera(
+        { zoom: 1.07, rot_x_off: 4.5, pos_y_off: 0.08 },
+        { lerpSeconds: 0.16 }
       );
-
-      client.on("start", () => {
-        setSimliState("connected");
-        setSimliNote(null);
-      });
-
-      client.on("speaking", () => {
-        setSimliSpeaking(true);
-        onSpeakingChangeRef.current?.(true);
-      });
-
-      client.on("silent", () => {
-        setSimliSpeaking(false);
-        onSpeakingChangeRef.current?.(false);
-      });
-
-      client.on("stop", () => {
-        setSimliSpeaking(false);
-        onSpeakingChangeRef.current?.(false);
-      });
-
-      client.on("error", (detail) => {
-        setSimliNote(
-          detail || "Simli WebRTC stream interrupted — switched to studio presenter."
-        );
-        setSimliState("fallback");
-        setSimliSpeaking(false);
-      });
-
-      client.on("startup_error", (detail) => {
-        setSimliNote(
-          detail || "Simli avatar could not connect — switched to studio presenter."
-        );
-        setSimliState("fallback");
-        setSimliSpeaking(false);
-      });
-
-      clientRef.current = client;
-      await client.start();
-      setSimliState("connected");
-      connectingRef.current = false;
-      return true;
-    } catch (err) {
-      connectingRef.current = false;
-      const msg =
-        err instanceof Error
-          ? err.message
-          : "Simli session unavailable — using studio presenter fallback.";
-      setSimliNote(msg);
-      setSimliState("fallback");
-      return false;
+      if (nodResetTimerRef.current) {
+        window.clearTimeout(nodResetTimerRef.current);
+      }
+      nodResetTimerRef.current = window.setTimeout(() => {
+        if (clientRef.current && activeRef.current) {
+          setPresenterMotion(lastMotionRef.current);
+        }
+      }, 240);
+    } catch {
+      // Safe no-op on non-Trinity-2 custom faces
     }
-  }, [
-    apiSettings.enableSimliAvatar,
-    apiSettings.simliApiKeyOverride,
-    apiSettings.simliFaceId,
-    dataSaver,
-    simliState,
-    stopSimli,
-  ]);
+  }, [setPresenterMotion]);
 
   const sendPcm16Audio = useCallback((pcm16Bytes: Uint8Array): boolean => {
     const client = clientRef.current;
-    if (!client || pcm16Bytes.length === 0) return false;
+    if (!client || !activeRef.current || pcm16Bytes.length === 0) return false;
     try {
       // Chunk into 4096-byte (128ms @ 16kHz mono) WebRTC DataChannel frames
       const CHUNK_SIZE = 4096;
@@ -226,10 +381,14 @@ export function useSimliPresenter({
     simliState,
     simliSpeaking,
     simliNote,
-    isSimliActive: simliState === "connected" && !dataSaver && apiSettings.enableSimliAvatar,
+    isSimliActive:
+      simliState === "connected" && !dataSaver && apiSettings.enableSimliAvatar,
     startSimli,
+    waitUntilReady,
     stopSimli,
     sendPcm16Audio,
     clearAudioBuffer,
+    setPresenterMotion,
+    triggerNod,
   };
 }

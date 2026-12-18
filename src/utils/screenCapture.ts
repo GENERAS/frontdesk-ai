@@ -8,33 +8,46 @@ export interface FrameCaptureResult {
   signature: string;
 }
 
+let cachedFrameCanvas: HTMLCanvasElement | null = null;
+let cachedSigCanvas: HTMLCanvasElement | null = null;
+
 export function captureVideoFrameAsJpeg(
   video: HTMLVideoElement,
-  dataSaver: boolean
+  dataSaver: boolean,
+  sourceKind: "webcam" | "screen" = "screen"
 ): FrameCaptureResult | null {
   if (!video.videoWidth || !video.videoHeight) return null;
 
-  const maxWidth = dataSaver ? 640 : 1120;
+  const maxWidth =
+    sourceKind === "webcam"
+      ? dataSaver
+        ? 360
+        : 512
+      : dataSaver
+        ? 640
+        : 960;
   const scale = Math.min(1, maxWidth / video.videoWidth);
   const width = Math.max(1, Math.round(video.videoWidth * scale));
   const height = Math.max(1, Math.round(video.videoHeight * scale));
 
-  const canvas = document.createElement("canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const ctx = canvas.getContext("2d");
+  if (!cachedFrameCanvas) cachedFrameCanvas = document.createElement("canvas");
+  if (cachedFrameCanvas.width !== width) cachedFrameCanvas.width = width;
+  if (cachedFrameCanvas.height !== height) cachedFrameCanvas.height = height;
+  const ctx = cachedFrameCanvas.getContext("2d");
   if (!ctx) return null;
 
   ctx.drawImage(video, 0, 0, width, height);
 
-  // Sample a tiny signature to detect whether the screen actually changed
-  const sigCanvas = document.createElement("canvas");
-  sigCanvas.width = 16;
-  sigCanvas.height = 9;
-  const sigCtx = sigCanvas.getContext("2d");
+  // Sample a tiny signature to detect whether the screen/camera view actually changed
+  if (!cachedSigCanvas) {
+    cachedSigCanvas = document.createElement("canvas");
+    cachedSigCanvas.width = 16;
+    cachedSigCanvas.height = 9;
+  }
+  const sigCtx = cachedSigCanvas.getContext("2d", { willReadFrequently: true });
   let signature = "";
   if (sigCtx) {
-    sigCtx.drawImage(canvas, 0, 0, 16, 9);
+    sigCtx.drawImage(cachedFrameCanvas, 0, 0, 16, 9);
     const data = sigCtx.getImageData(0, 0, 16, 9).data;
     const buckets: number[] = [];
     for (let i = 0; i < data.length; i += 16) {
@@ -43,8 +56,15 @@ export function captureVideoFrameAsJpeg(
     signature = buckets.join(",");
   }
 
-  const quality = dataSaver ? 0.42 : 0.65;
-  const dataUrl = canvas.toDataURL("image/jpeg", quality);
+  const quality =
+    sourceKind === "webcam"
+      ? dataSaver
+        ? 0.4
+        : 0.54
+      : dataSaver
+        ? 0.45
+        : 0.64;
+  const dataUrl = cachedFrameCanvas.toDataURL("image/jpeg", quality);
   const base64 = dataUrl.split(",")[1] || "";
   return { base64, signature };
 }

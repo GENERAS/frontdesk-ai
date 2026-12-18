@@ -70,6 +70,15 @@ export function gemini24kBase64ToSimli16kPcm16(base64: string): Uint8Array {
   return resampleFloat32To16kPcm16Bytes(float32, 24000);
 }
 
+let sharedDecodeCtx: AudioContext | null = null;
+
+function getSharedDecodeCtx(): AudioContext {
+  if (!sharedDecodeCtx || sharedDecodeCtx.state === "closed") {
+    sharedDecodeCtx = new AudioContext();
+  }
+  return sharedDecodeCtx;
+}
+
 /**
  * Decodes an encoded audio file (WAV/MP3/OGG from IjwiLab TTS) into 16kHz mono PCM16 bytes
  * and also returns the decoded AudioBuffer for fallback direct playback.
@@ -77,29 +86,25 @@ export function gemini24kBase64ToSimli16kPcm16(base64: string): Uint8Array {
 export async function decodeAudioBlobTo16kPcm16(
   arrayBuffer: ArrayBuffer
 ): Promise<{ pcm16: Uint8Array; audioBuffer: AudioBuffer }> {
-  const decodeCtx = new AudioContext();
-  try {
-    const audioBuffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
-    const channels = audioBuffer.numberOfChannels;
-    const length = audioBuffer.length;
-    const mono = new Float32Array(length);
+  const decodeCtx = getSharedDecodeCtx();
+  const audioBuffer = await decodeCtx.decodeAudioData(arrayBuffer.slice(0));
+  const channels = audioBuffer.numberOfChannels;
+  const length = audioBuffer.length;
+  const mono = new Float32Array(length);
 
-    if (channels === 1) {
-      mono.set(audioBuffer.getChannelData(0));
-    } else {
-      for (let c = 0; c < channels; c++) {
-        const ch = audioBuffer.getChannelData(c);
-        for (let i = 0; i < length; i++) {
-          mono[i] += ch[i] / channels;
-        }
+  if (channels === 1) {
+    mono.set(audioBuffer.getChannelData(0));
+  } else {
+    for (let c = 0; c < channels; c++) {
+      const ch = audioBuffer.getChannelData(c);
+      for (let i = 0; i < length; i++) {
+        mono[i] += ch[i] / channels;
       }
     }
-
-    const pcm16 = resampleFloat32To16kPcm16Bytes(mono, audioBuffer.sampleRate);
-    return { pcm16, audioBuffer };
-  } finally {
-    void decodeCtx.close();
   }
+
+  const pcm16 = resampleFloat32To16kPcm16Bytes(mono, audioBuffer.sampleRate);
+  return { pcm16, audioBuffer };
 }
 
 export function computeRmsLevel(samples: Float32Array): number {

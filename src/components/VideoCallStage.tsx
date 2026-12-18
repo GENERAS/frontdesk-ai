@@ -1,22 +1,29 @@
-import { useRef, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import {
   AlertCircle,
   ArrowRight,
   BookOpen,
+  Briefcase,
   CheckCircle2,
+  ChevronUp,
   Circle,
   ExternalLink,
   EyeOff,
+  FileText,
+  Layers,
   MessageSquare,
   Mic,
   MicOff,
   Monitor,
   MonitorOff,
-  PhoneCall,
+  Phone,
   PhoneOff,
+  RefreshCw,
   Send,
+  ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
+  Sparkles,
   Upload,
   Video,
   VideoOff,
@@ -29,20 +36,28 @@ import type {
   BlackboardQuiz,
   CopilotState,
   LanguageCode,
+  MissionId,
   PresenterStatus,
   TranscriptEntry,
 } from "../types";
-import type { SimliConnectionState } from "../hooks/useSimliPresenter";
+import {
+  PRESET_SIMLI_FACES,
+  type SimliConnectionState,
+} from "../hooks/useSimliPresenter";
 import { ClassroomBlackboardPanel } from "./ClassroomBlackboardPanel";
 
 const PRESENTER_PORTRAIT_URL =
-  "/src/assets/images/frontdesk_presenter_portrait_1796430978055.jpg";
+  "/assets/aistudio/image_7ea7fa5a.png";
 
 export type ActivePipFeed = "webcam" | "screen" | "screenshot" | "off";
+
+type CompanionTab = "missions" | "steps" | "board" | "notes";
 
 interface VideoCallStageProps {
   language: LanguageCode;
   onLanguageChange: (lang: LanguageCode) => void;
+  mission: MissionId;
+  onMissionChange: (mission: MissionId) => void;
   dataSaver: boolean;
   onToggleDataSaver: () => void;
   onOpenSettings: () => void;
@@ -50,6 +65,8 @@ interface VideoCallStageProps {
   status: PresenterStatus;
   isMicActive: boolean;
   isCameraOn: boolean;
+  cameraFacing: "user" | "environment";
+  onFlipCamera: () => void;
   activeFeed: ActivePipFeed;
   privacyBlur: boolean;
   onTogglePrivacyBlur: () => void;
@@ -64,6 +81,10 @@ interface VideoCallStageProps {
   simliState: SimliConnectionState;
   simliSpeaking: boolean;
   simliNote: string | null;
+  simliFaceId: string;
+  enableSimliAvatar: boolean;
+  onSelectPresenterFace: (faceId: string) => void;
+  onReconnectPresenter: () => void;
   voiceNotice?: string | null;
   inputLevel: number;
   outputLevel: number;
@@ -75,6 +96,7 @@ interface VideoCallStageProps {
   onToggleBlackboard: () => void;
   lesson: BlackboardLesson | null;
   quiz: BlackboardQuiz | null;
+  onPrewarmSession: () => void;
   onStartCall: () => void;
   onEndCall: () => void;
   onToggleMute: () => void;
@@ -88,15 +110,70 @@ interface VideoCallStageProps {
   onPipVideoLoadedData: () => void;
 }
 
-const LANGUAGES: { code: LanguageCode; label: string }[] = [
-  { code: "rw", label: "Kinyarwanda" },
-  { code: "en", label: "English" },
-  { code: "fr", label: "French" },
+const LANGUAGES: { code: LanguageCode; short: string; label: string }[] = [
+  { code: "rw", short: "RW", label: "Kinyarwanda" },
+  { code: "en", short: "EN", label: "English" },
+  { code: "fr", short: "FR", label: "French" },
+];
+
+interface MissionMeta {
+  id: MissionId;
+  title: string;
+  subtitle: string;
+  icon: typeof Sparkles;
+  accent: string;
+}
+
+const MISSIONS: MissionMeta[] = [
+  {
+    id: "live",
+    title: "Open Call",
+    subtitle: "Natural face-to-face help with anything in front of you.",
+    icon: Sparkles,
+    accent: "bg-teal-50 text-teal-700",
+  },
+  {
+    id: "guide",
+    title: "Screen Guide",
+    subtitle: "Step-by-step clicks for Irembo, RRA, banking, and apps.",
+    icon: Monitor,
+    accent: "bg-sky-50 text-sky-700",
+  },
+  {
+    id: "scam",
+    title: "Scam Check",
+    subtitle: "Show an SMS, WhatsApp, or MoMo request before you pay.",
+    icon: ShieldAlert,
+    accent: "bg-rose-50 text-rose-700",
+  },
+  {
+    id: "read",
+    title: "Read Paper",
+    subtitle: "Point camera at a letter, invoice, ikayi, or medicine box.",
+    icon: FileText,
+    accent: "bg-amber-50 text-amber-800",
+  },
+  {
+    id: "interview",
+    title: "Job Coach",
+    subtitle: "Live oral interview practice with instant coaching.",
+    icon: Briefcase,
+    accent: "bg-indigo-50 text-indigo-700",
+  },
+  {
+    id: "teach",
+    title: "Blackboard",
+    subtitle: "Interactive visual lesson with notes, diagrams, and quiz.",
+    icon: BookOpen,
+    accent: "bg-emerald-50 text-emerald-700",
+  },
 ];
 
 export function VideoCallStage({
   language,
   onLanguageChange,
+  mission,
+  onMissionChange,
   dataSaver,
   onToggleDataSaver,
   onOpenSettings,
@@ -104,6 +181,8 @@ export function VideoCallStage({
   status,
   isMicActive,
   isCameraOn,
+  cameraFacing,
+  onFlipCamera,
   activeFeed,
   privacyBlur,
   onTogglePrivacyBlur,
@@ -118,6 +197,10 @@ export function VideoCallStage({
   simliState,
   simliSpeaking,
   simliNote,
+  simliFaceId,
+  enableSimliAvatar,
+  onSelectPresenterFace,
+  onReconnectPresenter,
   voiceNotice,
   inputLevel,
   outputLevel,
@@ -129,6 +212,7 @@ export function VideoCallStage({
   onToggleBlackboard,
   lesson,
   quiz,
+  onPrewarmSession,
   onStartCall,
   onEndCall,
   onToggleMute,
@@ -143,11 +227,29 @@ export function VideoCallStage({
 }: VideoCallStageProps) {
   const [textInput, setTextInput] = useState("");
   const [imageError, setImageError] = useState(false);
-  const [showFullTranscript, setShowFullTranscript] = useState(false);
+  const [activeTab, setActiveTab] = useState<CompanionTab>("missions");
+  const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
 
-  const showSimliVideo = !dataSaver && simliState === "connected";
+  useEffect(() => {
+    if (isBlackboardOpen) {
+      setActiveTab("board");
+    }
+  }, [isBlackboardOpen]);
+
+  useEffect(() => {
+    if (copilotState && activeTab === "missions") {
+      setActiveTab("steps");
+    }
+  }, [copilotState, activeTab]);
+
+  const showSimliVideo =
+    !dataSaver && enableSimliAvatar && simliState === "connected";
   const effectiveSpeaking = simliSpeaking || status === "explaining";
+  const currentMission =
+    MISSIONS.find((m) => m.id === mission) ?? MISSIONS[0];
+  const activePresenter = PRESET_SIMLI_FACES.find((f) => f.id === simliFaceId);
+  const activePresenterName = activePresenter?.name ?? "Custom Face";
 
   const activeLevel = effectiveSpeaking
     ? Math.max(outputLevel, simliSpeaking ? 0.65 : 0)
@@ -155,7 +257,6 @@ export function VideoCallStage({
       ? inputLevel
       : 0;
 
-  // Latest captions for the bottom of the main video frame
   const latestAssistant = [...transcripts]
     .reverse()
     .find((t) => t.speaker === "assistant");
@@ -163,19 +264,38 @@ export function VideoCallStage({
     .reverse()
     .find((t) => t.speaker === "user");
 
-  const statusLabel = !isCallActive
-    ? "Ready to start video call"
+  const statusHeadline = !isCallActive
+    ? "Ready to talk"
     : status === "connecting"
-      ? "Connecting video & voice..."
+      ? "Connecting..."
       : effectiveSpeaking
-        ? language === "rw"
-          ? "Speaking (Kinyarwanda)"
-          : "Speaking"
+        ? "Speaking"
         : activeFeed === "screen" || activeFeed === "screenshot"
-          ? "Watching your screen"
+          ? "Watching screen"
           : activeFeed === "webcam"
-            ? "Watching your camera & listening"
+            ? "Watching & listening"
             : "Listening";
+
+  const captionBody = !isCallActive
+    ? `${currentMission.title} · Tap call to connect face-to-face.`
+    : microAckText
+      ? microAckText
+      : latestAssistant?.text
+        ? latestAssistant.text
+        : status === "connecting"
+          ? "Warming up your live video & voice line..."
+          : "Looking at your feed and ready to speak...";
+
+  const feedLabel =
+    activeFeed === "screen"
+      ? "Screen Share Active"
+      : activeFeed === "screenshot"
+        ? "Screenshot Active"
+        : activeFeed === "webcam" && isCameraOn
+          ? cameraFacing === "environment"
+            ? "Rear Camera Active"
+            : "Camera Active"
+          : "Voice Call Only";
 
   const handleSubmitText = (e: React.FormEvent) => {
     e.preventDefault();
@@ -184,48 +304,486 @@ export function VideoCallStage({
     setTextInput("");
   };
 
-  const barHeights = [0.45, 0.72, 1.0, 0.8, 0.55, 0.9, 0.65, 0.85, 0.5, 0.75, 0.95, 0.6];
+  const handleSelectMission = (nextId: MissionId) => {
+    onMissionChange(nextId);
+    if (nextId === "teach") {
+      setActiveTab("board");
+    } else if (nextId === "guide" && copilotState) {
+      setActiveTab("steps");
+    }
+    if (window.innerWidth < 1024) {
+      setIsMobileSheetOpen(false);
+    }
+  };
+
+  const barWeights = [0.42, 0.78, 1.0, 0.65, 0.88];
+
+  const renderCompanionContent = () => (
+    <div className="flex flex-col h-full min-h-0">
+      {/* Segmented Workspace Tabs */}
+      <div
+        role="tablist"
+        aria-label="Workspace panels"
+        className="grid grid-cols-4 gap-1 p-1 rounded-2xl bg-slate-100 shrink-0"
+      >
+        {(
+          [
+            { id: "missions", label: "Modes" },
+            { id: "steps", label: "Steps" },
+            { id: "board", label: "Board" },
+            { id: "notes", label: "Notes" },
+          ] as { id: CompanionTab; label: string }[]
+        ).map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            role="tab"
+            aria-selected={activeTab === tab.id}
+            onClick={() => {
+              setActiveTab(tab.id);
+              if (tab.id === "board" && !isBlackboardOpen) {
+                onToggleBlackboard();
+              }
+            }}
+            className={`min-h-[38px] px-2 py-1.5 rounded-xl text-xs font-semibold transition-colors whitespace-nowrap ${
+              activeTab === tab.id
+                ? "bg-white text-slate-900 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            {tab.label}
+          </button>
+        ))}
+      </div>
+
+      {/* Tab Body */}
+      <div className="flex-1 overflow-y-auto pt-4 min-h-0 space-y-3">
+        {activeTab === "missions" && (
+          <>
+            {/* Live Interactive Human Presenter Switcher (Simli Trinity-2) */}
+            <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h2 className="font-display text-xs font-bold text-slate-900">
+                    Live Human Presenter
+                  </h2>
+                  <p className="text-[11px] text-slate-600">
+                    {showSimliVideo
+                      ? `Live video active · ${activePresenterName}`
+                      : simliState === "connecting"
+                        ? `Connecting ${activePresenterName}...`
+                        : "Real-time lip-synced video during calls"}
+                  </p>
+                </div>
+                {enableSimliAvatar && !dataSaver && !showSimliVideo && isCallActive && (
+                  <button
+                    type="button"
+                    onClick={onReconnectPresenter}
+                    className="min-h-[32px] px-2.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
+                  >
+                    Retry Live
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-3 gap-1.5">
+                {PRESET_SIMLI_FACES.map((face) => {
+                  const selected = simliFaceId === face.id;
+                  return (
+                    <button
+                      key={face.id}
+                      type="button"
+                      onClick={() => onSelectPresenterFace(face.id)}
+                      aria-pressed={selected}
+                      className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-center transition-colors ${
+                        selected
+                          ? "bg-teal-700 border-teal-700 text-white"
+                          : "bg-white border-slate-200 text-slate-800 hover:border-teal-400"
+                      }`}
+                    >
+                      <span className="block text-xs font-semibold leading-tight">
+                        {face.name}
+                      </span>
+                      <span
+                        className={`block text-[10px] leading-tight truncate ${
+                          selected ? "text-teal-100" : "text-slate-500"
+                        }`}
+                      >
+                        {face.role}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {!activePresenter && (
+                <p className="text-[11px] text-teal-800 font-medium">
+                  Using custom Face ID from API Settings.
+                </p>
+              )}
+            </div>
+
+            <div className="px-1 pt-1">
+              <h2 className="font-display text-base font-bold text-slate-900">
+                Choose a live mission
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5 leading-relaxed">
+                Switch anytime mid-call. FrontDesk adapts its vision, pace, and guidance instantly.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-1 gap-2.5">
+              {MISSIONS.map((item) => {
+                const Icon = item.icon;
+                const isSelected = mission === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => handleSelectMission(item.id)}
+                    className={`w-full text-left p-3.5 rounded-2xl border transition-colors flex items-start gap-3 min-h-[64px] ${
+                      isSelected
+                        ? "bg-teal-50/70 border-teal-500 text-slate-900"
+                        : "bg-white border-slate-200 hover:border-slate-300 text-slate-800"
+                    }`}
+                  >
+                    <span
+                      className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${item.accent}`}
+                    >
+                      <Icon className="w-4 h-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block font-display text-sm font-semibold text-slate-900">
+                        {item.title}
+                      </span>
+                      <span className="block text-xs text-slate-600 mt-0.5 leading-snug">
+                        {item.subtitle}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => screenshotInputRef.current?.click()}
+                className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-semibold text-slate-800 inline-flex items-center justify-center gap-2 whitespace-nowrap"
+              >
+                <Upload className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                <span>Upload Photo</span>
+              </button>
+              <button
+                type="button"
+                onClick={onToggleDataSaver}
+                aria-pressed={dataSaver}
+                className={`flex-1 min-h-[44px] px-3.5 py-2 rounded-xl border text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap ${
+                  dataSaver
+                    ? "bg-amber-50 border-amber-300 text-amber-900"
+                    : "border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-800"
+                }`}
+              >
+                {dataSaver ? (
+                  <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                ) : (
+                  <Wifi className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                )}
+                <span>Data-Saver{dataSaver ? ": On" : ""}</span>
+              </button>
+            </div>
+          </>
+        )}
+
+        {activeTab === "steps" && (
+          <>
+            {!copilotState ? (
+              <div className="p-5 rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-center space-y-2.5">
+                <Monitor className="w-6 h-6 text-teal-700 mx-auto" aria-hidden="true" />
+                <p className="font-display text-sm font-semibold text-slate-900">
+                  Live Step-by-Step Guide
+                </p>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Share your screen, flip to rear camera, or upload a screenshot. Every click or form step appears here automatically.
+                </p>
+                <div className="flex flex-wrap justify-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={onToggleScreenShare}
+                    className="min-h-[40px] px-4 py-2 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Share Screen</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => screenshotInputRef.current?.click()}
+                    className="min-h-[40px] px-4 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Upload className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>Upload Photo</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <h2 className="font-display text-sm font-bold text-slate-900">
+                      {copilotState.taskTitle}
+                    </h2>
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      {copilotState.screenSummary}
+                    </p>
+                  </div>
+                  <span className="text-xs font-semibold text-teal-700 tabular-nums shrink-0">
+                    {copilotState.steps.filter((s) => s.status === "done").length}/
+                    {copilotState.steps.length}
+                  </span>
+                </div>
+
+                <div className="p-3.5 rounded-2xl bg-teal-50 border border-teal-200">
+                  <p className="text-[11px] font-semibold text-teal-800">
+                    Do this now
+                  </p>
+                  <p className="font-display text-sm font-bold text-slate-900 mt-0.5 leading-snug">
+                    {copilotState.currentInstruction}
+                  </p>
+                </div>
+
+                <ol className="space-y-2">
+                  {copilotState.steps.map((step, idx) => {
+                    const isDone = step.status === "done";
+                    const isActive = step.status === "active";
+                    return (
+                      <li key={step.id || idx}>
+                        <button
+                          type="button"
+                          onClick={() => onMarkStepDone(step.id)}
+                          className={`w-full text-left p-3 rounded-2xl border transition-colors flex items-start gap-2.5 min-h-[48px] ${
+                            isActive
+                              ? "bg-white border-teal-500 shadow-xs"
+                              : isDone
+                                ? "bg-slate-50 border-slate-200 text-slate-400"
+                                : "bg-white border-slate-200 hover:border-slate-300"
+                          }`}
+                        >
+                          <span className="mt-0.5 shrink-0">
+                            {isDone ? (
+                              <CheckCircle2 className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+                            ) : isActive ? (
+                              <ArrowRight className="w-4 h-4 text-teal-700" aria-hidden="true" />
+                            ) : (
+                              <Circle className="w-4 h-4 text-slate-300" aria-hidden="true" />
+                            )}
+                          </span>
+                          <span
+                            className={`text-xs font-medium leading-snug ${
+                              isDone ? "line-through text-slate-400" : "text-slate-800"
+                            }`}
+                          >
+                            {idx + 1}. {step.label}
+                          </span>
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </div>
+            )}
+          </>
+        )}
+
+        {activeTab === "board" && (
+          <div className="h-full min-h-[380px]">
+            <ClassroomBlackboardPanel
+              language={language}
+              lesson={lesson}
+              quiz={quiz}
+              onStartTopic={onStartTopic}
+              onSendText={onSendText}
+              onClose={() => {
+                setActiveTab("missions");
+                if (isBlackboardOpen) onToggleBlackboard();
+              }}
+            />
+          </div>
+        )}
+
+        {activeTab === "notes" && (
+          <div className="flex flex-col h-full gap-3">
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              {transcripts.length === 0 ? (
+                <div className="p-5 rounded-2xl bg-slate-50 border border-dashed border-slate-300 text-center space-y-1.5">
+                  <MessageSquare className="w-5 h-5 text-slate-400 mx-auto" aria-hidden="true" />
+                  <p className="text-xs text-slate-600">
+                    Spoken notes and captions appear here as you talk.
+                  </p>
+                </div>
+              ) : (
+                transcripts.map((entry) => (
+                  <div
+                    key={entry.id}
+                    className={`p-3 rounded-2xl text-xs sm:text-sm leading-relaxed ${
+                      entry.speaker === "assistant"
+                        ? "bg-teal-50/70 text-slate-900"
+                        : "bg-slate-100 text-slate-800"
+                    }`}
+                  >
+                    <span
+                      className={`block text-[11px] font-semibold mb-0.5 ${
+                        entry.speaker === "assistant"
+                          ? "text-teal-800"
+                          : "text-slate-600"
+                      }`}
+                    >
+                      {entry.speaker === "assistant" ? "FrontDesk" : "You"}
+                    </span>
+                    <span>{entry.text}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={handleSubmitText}
+              className="flex items-center gap-2 pt-2 border-t border-slate-200 shrink-0"
+            >
+              <label htmlFor="side-note-input" className="sr-only">
+                Send a note or question
+              </label>
+              <input
+                id="side-note-input"
+                type="text"
+                value={textInput}
+                onChange={(e) => setTextInput(e.target.value)}
+                placeholder={
+                  language === "rw"
+                    ? "Andika ubutumwa hano..."
+                    : language === "fr"
+                      ? "Écrivez ici..."
+                      : "Type a quick note..."
+                }
+                className="flex-1 min-h-[44px] px-3.5 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-teal-600 focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!textInput.trim()}
+                aria-label="Send note"
+                className="min-h-[44px] min-w-[44px] rounded-xl bg-teal-700 hover:bg-teal-800 disabled:bg-slate-200 disabled:text-slate-400 text-white flex items-center justify-center shrink-0 transition-colors"
+              >
+                <Send className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </form>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 
   return (
-    <div className="min-h-screen bg-[#111317] text-slate-100 flex flex-col">
-      {/* Top Distraction-Free Call Header */}
-      <header className="w-full px-4 sm:px-6 lg:px-8 py-3.5 border-b border-white/10">
-        <div className="max-w-[1520px] mx-auto flex flex-wrap items-center justify-between gap-3">
-          {/* Top Left: FrontDesk Rwanda Branding */}
-          <div className="flex items-center gap-3 whitespace-nowrap shrink-0">
-            <svg
-              width="30"
-              height="30"
-              viewBox="0 0 28 28"
-              fill="none"
-              aria-hidden="true"
-              className="shrink-0"
-            >
-              <rect width="28" height="28" rx="8" fill="#0F766E" />
-              <path
-                d="M7 18.5C9.2 15.2 12 13.5 14 13.5C16 13.5 18.8 15.2 21 18.5"
-                stroke="#FDE68A"
-                strokeWidth="2"
-                strokeLinecap="round"
-              />
-              <circle cx="14" cy="9.5" r="2.75" fill="#FFFFFF" />
-            </svg>
-            <div>
-              <span className="font-display text-lg font-bold tracking-tight text-white">
-                FrontDesk Rwanda
-              </span>
-              <span className="hidden sm:inline text-xs text-slate-400 ml-3">
-                {statusLabel}
-              </span>
+    <div className="min-h-[100dvh] lg:h-[100dvh] w-full bg-[#ECEFF3] text-slate-900 flex flex-col lg:flex-row lg:p-4 lg:gap-4 overflow-x-hidden lg:overflow-hidden">
+      {/* Hidden Screenshot / Document Upload Input */}
+      <input
+        ref={screenshotInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) onUploadScreenshot(file);
+          e.target.value = "";
+        }}
+      />
+
+      {/* Primary Full-Screen Live Human Call Stage */}
+      <main className="relative flex-1 w-full h-[100dvh] lg:h-full bg-[#1C2126] lg:rounded-[32px] overflow-hidden shadow-xl flex flex-col">
+        {/* Real Presenter Poster (Instant First Paint, Crossfades Underneath Live WebRTC Human) */}
+        {!dataSaver && !imageError ? (
+          <img
+            src={PRESENTER_PORTRAIT_URL}
+            alt="FrontDesk Rwanda presenter"
+            referrerPolicy="no-referrer"
+            onError={() => setImageError(true)}
+            style={{
+              transform:
+                !showSimliVideo && !isNodding && effectiveSpeaking
+                  ? `scale(${(1 + activeLevel * 0.024).toFixed(4)})`
+                  : undefined,
+            }}
+            className={`absolute inset-0 w-full h-full object-cover object-[50%_18%] transition-all duration-300 ${
+              showSimliVideo ? "opacity-0 pointer-events-none" : "opacity-100"
+            } ${
+              !showSimliVideo && isNodding
+                ? "presenter-nod"
+                : !showSimliVideo && isCallActive && !effectiveSpeaking
+                  ? "presenter-breathe"
+                  : ""
+            }`}
+          />
+        ) : !showSimliVideo ? (
+          <div className="absolute inset-0 bg-[#10201D] flex flex-col items-center justify-center px-6 text-center">
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mb-5">
+              <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Data-Saver Audio Mode</span>
             </div>
+            <div className="flex items-center justify-center gap-2 h-16" aria-hidden="true">
+              {barWeights.map((w, idx) => (
+                <span
+                  key={idx}
+                  className={`w-2.5 h-14 rounded-full transition-colors ${
+                    effectiveSpeaking
+                      ? "bg-amber-300 voice-bar-animate"
+                      : isMicActive
+                        ? "bg-teal-400 voice-bar-animate"
+                        : "bg-slate-600"
+                  }`}
+                  style={{
+                    animationDelay: `${idx * 95}ms`,
+                    transform: !isCallActive ? `scaleY(${w * 0.4})` : undefined,
+                  }}
+                />
+              ))}
+            </div>
+            <p className="mt-4 text-sm font-medium text-slate-200">
+              FrontDesk Voice &amp; Vision
+            </p>
+          </div>
+        ) : null}
+
+        {/* Simli Trinity-2 Live WebRTC Video & Audio (NEVER display:none so frames decode immediately) */}
+        <video
+          ref={simliVideoRef}
+          autoPlay
+          playsInline
+          className={`absolute inset-0 w-full h-full object-cover object-[50%_18%] transition-opacity duration-300 ${
+            showSimliVideo ? "opacity-100" : "opacity-0 pointer-events-none"
+          } ${isNodding ? "presenter-nod" : ""}`}
+        />
+        <audio ref={simliAudioRef} autoPlay playsInline className="hidden" />
+
+        {/* Subtle Top & Bottom Contrast Scrims */}
+        <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/45 via-black/15 to-transparent pointer-events-none" />
+        <div className="absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-black/55 via-black/20 to-transparent pointer-events-none" />
+
+        {/* Minimal Floating Top Chrome */}
+        <header className="relative z-20 safe-top px-3.5 sm:px-5 pb-2 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white drop-shadow-xs whitespace-nowrap shrink-0">
+              FrontDesk
+            </span>
+            <span className="hidden sm:inline text-xs font-medium text-white/85 whitespace-nowrap truncate">
+              · {showSimliVideo ? `Live ${activePresenterName}` : simliState === "connecting" ? `Starting ${activePresenterName}...` : currentMission.title}
+            </span>
           </div>
 
-          {/* Top Right: Language Pill Switcher + Utility Controls */}
-          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {/* Compact Language Switcher */}
             <div
               role="group"
-              aria-label="Language Switcher"
-              className="flex items-center gap-1 p-1 bg-[#1B1E24] border border-white/10 rounded-full"
+              aria-label="Language"
+              className="flex items-center p-1 rounded-full bg-black/35 backdrop-blur-md border border-white/20"
             >
               {LANGUAGES.map((lang) => (
                 <button
@@ -233,626 +791,418 @@ export function VideoCallStage({
                   type="button"
                   onClick={() => onLanguageChange(lang.code)}
                   aria-pressed={language === lang.code}
-                  className={`px-3.5 py-1.5 text-xs sm:text-sm font-medium rounded-full transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                  aria-label={lang.label}
+                  className={`min-h-[34px] px-2.5 sm:px-3 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     language === lang.code
-                      ? "bg-teal-600 text-white"
-                      : "text-slate-300 hover:text-white"
+                      ? "bg-white text-slate-900"
+                      : "text-white/85 hover:text-white"
                   }`}
                 >
-                  {lang.label}
+                  {lang.short}
                 </button>
               ))}
             </div>
-
-            <button
-              type="button"
-              onClick={onToggleDataSaver}
-              aria-pressed={dataSaver}
-              title="Pause avatar video frames while keeping audio and screen-reading active"
-              className={`inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-full border transition-colors whitespace-nowrap shrink-0 min-h-[38px] ${
-                dataSaver
-                  ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                  : "bg-[#1B1E24] border-white/10 text-slate-300 hover:text-white"
-              }`}
-            >
-              {dataSaver ? (
-                <WifiOff className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              ) : (
-                <Wifi className="w-3.5 h-3.5 shrink-0 text-teal-400" aria-hidden="true" />
-              )}
-              <span>Data-Saver{dataSaver ? ": On" : ""}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-full bg-[#1B1E24] border border-white/10 text-slate-300 hover:text-white transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
-            >
-              <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>API Settings</span>
-            </button>
 
             {typeof window !== "undefined" && window.self !== window.top && (
               <a
                 href={window.location.href}
                 target="_blank"
                 rel="noopener noreferrer"
-                title="Open FrontDesk in a standalone tab for full live screen & tab sharing"
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium rounded-full bg-teal-600/20 hover:bg-teal-600/35 border border-teal-500/40 text-teal-200 transition-colors whitespace-nowrap shrink-0 min-h-[38px]"
+                aria-label="Open in new tab for live screen sharing"
+                title="Open in new tab for live screen sharing"
+                className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
               >
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                <span>Open in New Tab</span>
+                <ExternalLink className="w-4 h-4" aria-hidden="true" />
               </a>
             )}
-          </div>
-        </div>
-      </header>
 
-      {/* Main Call Stage */}
-      <main className="flex-1 w-full max-w-[1520px] mx-auto px-4 sm:px-6 lg:px-8 py-4 flex flex-col gap-3">
-        {/* Iframe Screen-Sharing Restriction Banner */}
-        {screenBlockedBanner && (
-          <div
-            role="alert"
-            className="px-4 py-2.5 rounded-2xl bg-amber-500/15 border border-amber-400/40 text-amber-100 flex flex-wrap items-center justify-between gap-3"
-          >
-            <div className="flex items-start gap-2.5 text-xs sm:text-sm">
-              <AlertCircle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" aria-hidden="true" />
-              <span>
-                Live screen sharing is blocked inside embedded preview frames. Open FrontDesk in a new browser tab to share your screen/tab live, or upload/paste (<kbd className="px-1.5 py-0.5 bg-black/40 rounded text-[11px] font-mono">Ctrl+V</kbd>) a screenshot.
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <a
-                href={typeof window !== "undefined" ? window.location.href : "#"}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-3.5 py-1.5 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Monitor className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Open in New Tab</span>
-              </a>
-              <button
-                type="button"
-                onClick={() => screenshotInputRef.current?.click()}
-                className="px-3.5 py-1.5 rounded-full bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5" aria-hidden="true" />
-                <span>Upload Screenshot</span>
-              </button>
-              <button
-                type="button"
-                onClick={onDismissScreenBanner}
-                aria-label="Dismiss screen share notice"
-                className="p-1.5 rounded-full text-amber-200 hover:bg-white/10"
-              >
-                <X className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* Error Alert */}
-        {errorMessage && (
-          <div
-            role="alert"
-            className="px-4 py-2.5 rounded-2xl bg-rose-500/15 border border-rose-400/40 text-rose-100 flex items-center justify-between gap-3 text-xs sm:text-sm"
-          >
-            <div className="flex items-center gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" aria-hidden="true" />
-              <span>{errorMessage}</span>
-            </div>
             <button
               type="button"
-              onClick={onDismissError}
-              className="text-xs font-semibold text-rose-200 hover:underline shrink-0"
+              onClick={onOpenSettings}
+              aria-label="API and presenter settings"
+              className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
             >
-              Dismiss
+              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
-        )}
+        </header>
 
-        {/* Video Call Row: Center Video Frame + Right-Side Vertical Controls + Optional Blackboard */}
-        <div className="flex-1 flex flex-col lg:flex-row items-stretch gap-4 min-h-[420px]">
-          {/* Center Video Frame */}
-          <div
-            className={`relative flex-1 rounded-3xl bg-[#090B0E] border border-white/10 overflow-hidden shadow-2xl flex items-center justify-center min-h-[340px] sm:min-h-[420px] lg:h-[calc(100vh-185px)] lg:max-h-[650px] ${
-              isBlackboardOpen ? "lg:flex-[1.35]" : "lg:flex-1"
-            }`}
-          >
-            {/* Simli WebRTC Video & Audio */}
-            <video
-              ref={simliVideoRef}
-              autoPlay
-              playsInline
-              className={`w-full h-full object-cover transition-transform duration-200 ${
-                showSimliVideo ? "block" : "hidden"
-              } ${isNodding ? "presenter-nod" : ""}`}
-            />
-            <audio ref={simliAudioRef} autoPlay className="hidden" />
-
-            {/* Responsive Studio Presenter (or Data-Saver Waveform) */}
-            {!showSimliVideo &&
-              (!dataSaver && !imageError ? (
-                <img
-                  src={PRESENTER_PORTRAIT_URL}
-                  alt="FrontDesk Rwanda live AI presenter"
-                  referrerPolicy="no-referrer"
-                  onError={() => setImageError(true)}
-                  style={{
-                    transform:
-                      !isNodding && effectiveSpeaking
-                        ? `scale(${(1 + activeLevel * 0.028).toFixed(4)})`
-                        : undefined,
-                  }}
-                  className={`w-full h-full object-cover object-top transition-transform duration-150 ${
-                    isNodding
-                      ? "presenter-nod"
-                      : isCallActive && !effectiveSpeaking
-                        ? "presenter-breathe"
-                        : ""
-                  }`}
-                />
-              ) : (
-                <div className="w-full h-full bg-[#0D1A17] flex flex-col items-center justify-center px-6 text-center">
-                  <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mb-5">
-                    <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                    <span>Data-Saver Mode · Audio + Live Screen Vision Active</span>
-                  </div>
-                  <div
-                    className="flex items-center justify-center gap-2 h-24 w-full max-w-[300px]"
-                    aria-hidden="true"
-                  >
-                    {barHeights.map((weight, idx) => {
-                      const heightPct = isCallActive
-                        ? Math.max(14, Math.min(100, 16 + activeLevel * weight * 92))
-                        : 14;
-                      return (
-                        <div
-                          key={idx}
-                          className={`w-2.5 rounded-sm transition-all duration-100 ${
-                            effectiveSpeaking
-                              ? "bg-amber-300"
-                              : isMicActive
-                                ? "bg-emerald-400"
-                                : "bg-slate-600"
-                          }`}
-                          style={{ height: `${heightPct}%` }}
-                        />
-                      );
-                    })}
-                  </div>
-                  <p className="mt-4 text-sm font-medium text-slate-200">
-                    FrontDesk Voice &amp; Vision Call
-                  </p>
-                </div>
-              ))}
-
-            {/* Measured contrast scrim at bottom */}
-            <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-transparent pointer-events-none" />
-
-            {/* Top-left subtle Simli/route indicator inside frame */}
-            <div className="absolute top-4 left-4 flex items-center gap-2 text-xs font-medium text-slate-200 bg-black/55 backdrop-blur-xs border border-white/10 px-3 py-1.5 rounded-full">
-              <span>
-                {showSimliVideo
-                  ? "Simli Live Avatar"
-                  : dataSaver
-                    ? "Data-Saver Audio"
-                    : "Studio Presenter"}
+        {/* Compact Top Floating Alerts (Only When Triggered) */}
+        <div className="relative z-20 px-3.5 sm:px-5 space-y-2 pointer-events-none">
+          {screenBlockedBanner && (
+            <div
+              role="alert"
+              className="pointer-events-auto max-w-xl mx-auto px-3.5 py-2.5 rounded-2xl bg-amber-50/95 backdrop-blur-md border border-amber-300 text-amber-950 flex flex-wrap items-center justify-between gap-2 shadow-lg text-xs"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" aria-hidden="true" />
+                <span>Open in a new tab for live screen share, or upload a photo.</span>
               </span>
-              <span aria-hidden="true">·</span>
-              <span>{statusLabel}</span>
-            </div>
-
-            {/* Pre-Call Start Call Overlay */}
-            {!isCallActive && (
-              <div className="absolute inset-0 bg-black/45 flex flex-col items-center justify-center p-6 text-center z-10">
-                <h1 className="font-display text-2xl sm:text-3xl font-bold text-white max-w-lg text-balance">
-                  Speak and share your screen live with FrontDesk Rwanda
-                </h1>
-                <p className="text-sm sm:text-base text-slate-200 mt-2 max-w-md">
-                  Your webcam and voice connect right away — FrontDesk sees you and greets you first.
-                </p>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <a
+                  href={typeof window !== "undefined" ? window.location.href : "#"}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 rounded-full bg-teal-700 text-white font-semibold whitespace-nowrap"
+                >
+                  Open Tab
+                </a>
                 <button
                   type="button"
-                  onClick={onStartCall}
-                  className="mt-6 min-h-[54px] px-8 py-3.5 rounded-full bg-teal-600 hover:bg-teal-500 text-white font-display text-base font-semibold inline-flex items-center gap-2.5 shadow-lg transition-colors"
+                  onClick={() => screenshotInputRef.current?.click()}
+                  className="px-3 py-1.5 rounded-full bg-amber-200 text-amber-950 font-semibold whitespace-nowrap"
                 >
-                  <PhoneCall className="w-5 h-5 shrink-0" aria-hidden="true" />
-                  <span>Start Call</span>
+                  Upload
+                </button>
+                <button
+                  type="button"
+                  onClick={onDismissScreenBanner}
+                  aria-label="Dismiss"
+                  className="p-1 rounded-full hover:bg-amber-200/70"
+                >
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               </div>
+            </div>
+          )}
+
+          {errorMessage && (
+            <div
+              role="alert"
+              className="pointer-events-auto max-w-xl mx-auto px-3.5 py-2.5 rounded-2xl bg-rose-50/95 backdrop-blur-md border border-rose-300 text-rose-950 flex items-center justify-between gap-2 shadow-lg text-xs"
+            >
+              <span className="flex items-center gap-2 min-w-0">
+                <AlertCircle className="w-4 h-4 text-rose-700 shrink-0" aria-hidden="true" />
+                <span className="leading-snug">{errorMessage}</span>
+              </span>
+              <button
+                type="button"
+                onClick={onDismissError}
+                className="font-semibold text-rose-800 hover:underline shrink-0"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Floating PiP User Preview (Webcam Front/Rear, Screen Share, or Screenshot) */}
+        <div
+          className={`absolute right-3.5 sm:right-5 top-[72px] sm:top-[76px] z-20 w-[96px] sm:w-[136px] md:w-[152px] aspect-[3/4] sm:aspect-video rounded-2xl overflow-hidden border border-white/40 bg-black/50 backdrop-blur-md shadow-xl transition-opacity duration-200 ${
+            activeFeed === "off" && !isCallActive ? "opacity-0 pointer-events-none" : "opacity-100"
+          }`}
+        >
+          <video
+            ref={pipVideoRef}
+            autoPlay
+            playsInline
+            muted
+            onLoadedData={onPipVideoLoadedData}
+            className={`w-full h-full ${
+              activeFeed === "webcam"
+                ? `object-cover ${cameraFacing === "user" ? "-scale-x-100" : ""}`
+                : "object-contain bg-black"
+            } ${
+              activeFeed === "webcam" || activeFeed === "screen"
+                ? "block"
+                : "hidden"
+            } ${privacyBlur && (activeFeed === "screen" || activeFeed === "screenshot") ? "blur-lg opacity-40" : ""}`}
+          />
+
+          {activeFeed === "screenshot" && uploadedScreenshotUrl && (
+            <img
+              src={uploadedScreenshotUrl}
+              alt="Uploaded photo preview"
+              referrerPolicy="no-referrer"
+              className={`w-full h-full object-contain bg-black ${
+                privacyBlur ? "blur-lg opacity-40" : ""
+              }`}
+            />
+          )}
+
+          {(activeFeed === "off" ||
+            (activeFeed === "webcam" && !isCameraOn)) && (
+            <div className="w-full h-full flex flex-col items-center justify-center text-white/80 gap-1 p-2 text-center">
+              <VideoOff className="w-4 h-4" aria-hidden="true" />
+              <span className="text-[10px] font-medium">Camera off</span>
+            </div>
+          )}
+
+          {/* Compact PiP Action Overlay */}
+          <div className="absolute inset-x-1 bottom-1 flex items-center justify-between gap-1">
+            {activeFeed === "webcam" && isCameraOn && (
+              <button
+                type="button"
+                onClick={onFlipCamera}
+                aria-label="Flip between front and rear camera"
+                title="Flip camera"
+                className="min-h-[28px] min-w-[28px] px-1.5 rounded-full bg-black/60 text-white text-[10px] font-medium flex items-center justify-center gap-1 hover:bg-black/80"
+              >
+                <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                <span className="hidden sm:inline">Flip</span>
+              </button>
             )}
 
-            {/* Live Closed Captions at Bottom of Video Frame */}
-            {isCallActive && (
-              <div
-                aria-live="polite"
-                className="absolute bottom-5 left-5 right-5 sm:right-64 md:right-72 flex flex-col items-start gap-1.5 pointer-events-none z-10"
+            {(activeFeed === "screen" || activeFeed === "screenshot") && (
+              <button
+                type="button"
+                onClick={onTogglePrivacyBlur}
+                title="Hide sensitive PINs or IDs from AI frames"
+                className={`min-h-[28px] px-2 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 ${
+                  privacyBlur
+                    ? "bg-amber-400 text-slate-950"
+                    : "bg-black/65 text-white hover:bg-black/85"
+                }`}
               >
-                {latestUser && (
-                  <p className="text-xs sm:text-sm text-slate-300 bg-black/55 backdrop-blur-xs px-3 py-1 rounded-lg max-w-xl">
-                    <span className="font-semibold text-teal-300 mr-1.5">You:</span>
-                    {latestUser.text}
-                  </p>
-                )}
-                {microAckText ? (
-                  <p className="text-sm sm:text-base font-medium text-amber-100 bg-black/75 backdrop-blur-xs border border-amber-400/30 px-4 py-2 rounded-2xl">
-                    {microAckText}
-                  </p>
-                ) : latestAssistant ? (
-                  <p className="text-sm sm:text-base md:text-lg font-medium text-white bg-black/75 backdrop-blur-xs border border-white/10 px-4 py-2.5 rounded-2xl max-w-2xl leading-snug">
-                    {latestAssistant.text}
-                  </p>
+                {privacyBlur ? (
+                  <EyeOff className="w-3 h-3" aria-hidden="true" />
                 ) : (
-                  <p className="text-sm text-slate-200 bg-black/60 backdrop-blur-xs px-3.5 py-2 rounded-xl">
-                    {status === "connecting"
-                      ? "Connecting to FrontDesk..."
-                      : "FrontDesk is looking at your video feed and getting ready to speak..."}
-                  </p>
+                  <ShieldCheck className="w-3 h-3" aria-hidden="true" />
                 )}
-              </div>
+                <span>{privacyBlur ? "Blur on" : "Blur"}</span>
+              </button>
             )}
 
-            {/* Bottom-Right Picture-in-Picture (PiP) Box: User Webcam OR Shared Screen/Tab */}
-            <div className="absolute bottom-4 right-4 w-36 sm:w-52 md:w-60 aspect-video rounded-2xl overflow-hidden border border-white/25 bg-[#161920] shadow-2xl z-20 flex items-center justify-center">
-              <video
-                ref={pipVideoRef}
-                autoPlay
-                playsInline
-                muted
-                onLoadedData={onPipVideoLoadedData}
-                className={`w-full h-full ${
-                  activeFeed === "webcam"
-                    ? "object-cover -scale-x-100"
-                    : "object-contain bg-black"
-                } ${
-                  activeFeed === "webcam" || activeFeed === "screen"
-                    ? "block"
-                    : "hidden"
-                } ${privacyBlur && activeFeed === "screen" ? "blur-lg opacity-40" : ""}`}
-              />
-
-              {activeFeed === "screenshot" && uploadedScreenshotUrl && (
-                <img
-                  src={uploadedScreenshotUrl}
-                  alt="Uploaded screenshot in PiP preview"
-                  referrerPolicy="no-referrer"
-                  className={`w-full h-full object-contain bg-black ${
-                    privacyBlur ? "blur-lg opacity-40" : ""
-                  }`}
-                />
-              )}
-
-              {(activeFeed === "off" ||
-                (activeFeed === "webcam" && !isCameraOn)) && (
-                <div className="flex flex-col items-center justify-center text-slate-400 text-xs gap-1.5 p-2 text-center">
-                  <VideoOff className="w-5 h-5" aria-hidden="true" />
-                  <span>{isCallActive ? "Camera Off" : "Your Preview"}</span>
-                </div>
-              )}
-
-              {/* PiP Corner Label */}
-              <div className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/70 text-[10px] font-medium text-slate-200">
-                {activeFeed === "screen"
-                  ? "Shared Screen"
-                  : activeFeed === "screenshot"
-                    ? "Screenshot"
-                    : activeFeed === "webcam" && isCameraOn
-                      ? "You · Webcam"
-                      : "Standby"}
-              </div>
-
-              {/* Privacy Blur toggle when sharing screen or screenshot */}
-              {(activeFeed === "screen" || activeFeed === "screenshot") && (
-                <button
-                  type="button"
-                  onClick={onTogglePrivacyBlur}
-                  title="Hide sensitive passwords or National ID from AI frames"
-                  className={`absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold inline-flex items-center gap-1 ${
-                    privacyBlur
-                      ? "bg-amber-500 text-slate-950"
-                      : "bg-black/70 text-slate-200 hover:bg-black"
-                  }`}
-                >
-                  {privacyBlur ? (
-                    <EyeOff className="w-3 h-3" aria-hidden="true" />
-                  ) : (
-                    <ShieldCheck className="w-3 h-3" aria-hidden="true" />
-                  )}
-                  <span>{privacyBlur ? "Blurred" : "Blur"}</span>
-                </button>
-              )}
-
-              {activeFeed === "screenshot" && (
-                <button
-                  type="button"
-                  onClick={onSwitchBackToWebcam}
-                  className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-teal-600/90 hover:bg-teal-500 text-[10px] font-semibold text-white"
-                >
-                  Use Webcam
-                </button>
-              )}
-            </div>
+            {activeFeed === "screenshot" && (
+              <button
+                type="button"
+                onClick={onSwitchBackToWebcam}
+                className="min-h-[28px] px-2 rounded-full bg-teal-600 text-white text-[10px] font-semibold"
+              >
+                Cam
+              </button>
+            )}
           </div>
-
-          {/* Right-Side Vertical Control Buttons */}
-          <nav
-            aria-label="Call Controls"
-            className="flex flex-row flex-wrap lg:flex-col justify-center lg:justify-start gap-2.5 lg:w-52 shrink-0"
-          >
-            <button
-              type="button"
-              onClick={onToggleMute}
-              disabled={!isCallActive}
-              className={`min-h-[48px] px-4 py-3 rounded-full border text-xs sm:text-sm font-medium inline-flex items-center justify-start gap-3 transition-colors whitespace-nowrap disabled:opacity-45 ${
-                isCallActive && !isMicActive
-                  ? "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                  : "bg-[#1B1E24] hover:bg-[#232730] border-white/10 text-slate-100"
-              }`}
-            >
-              {isMicActive ? (
-                <Mic className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-              ) : (
-                <MicOff className="w-4 h-4 text-amber-300 shrink-0" aria-hidden="true" />
-              )}
-              <span>{isMicActive ? "Mute" : "Unmute"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleScreenShare}
-              className={`min-h-[48px] px-4 py-3 rounded-full border text-xs sm:text-sm font-medium inline-flex items-center justify-start gap-3 transition-colors whitespace-nowrap ${
-                activeFeed === "screen"
-                  ? "bg-teal-600 border-teal-500 text-white"
-                  : "bg-[#1B1E24] hover:bg-[#232730] border-white/10 text-slate-100"
-              }`}
-            >
-              {activeFeed === "screen" ? (
-                <MonitorOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-              ) : (
-                <Monitor className="w-4 h-4 text-teal-400 shrink-0" aria-hidden="true" />
-              )}
-              <span>
-                {activeFeed === "screen" ? "Stop Screen Share" : "Share Screen / Tab"}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleCamera}
-              className={`min-h-[48px] px-4 py-3 rounded-full border text-xs sm:text-sm font-medium inline-flex items-center justify-start gap-3 transition-colors whitespace-nowrap ${
-                !isCameraOn
-                  ? "bg-slate-800 border-white/10 text-slate-300"
-                  : "bg-[#1B1E24] hover:bg-[#232730] border-white/10 text-slate-100"
-              }`}
-            >
-              {isCameraOn ? (
-                <VideoOff className="w-4 h-4 text-slate-300 shrink-0" aria-hidden="true" />
-              ) : (
-                <Video className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-              )}
-              <span>{isCameraOn ? "Turn off camera" : "Turn on camera"}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleBlackboard}
-              aria-pressed={isBlackboardOpen}
-              className={`min-h-[48px] px-4 py-3 rounded-full border text-xs sm:text-sm font-medium inline-flex items-center justify-start gap-3 transition-colors whitespace-nowrap ${
-                isBlackboardOpen
-                  ? "bg-emerald-700 border-emerald-500 text-white"
-                  : "bg-[#1B1E24] hover:bg-[#232730] border-white/10 text-slate-100"
-              }`}
-            >
-              <BookOpen className="w-4 h-4 shrink-0 text-amber-300" aria-hidden="true" />
-              <span>Classroom Blackboard</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onEndCall}
-              disabled={!isCallActive}
-              className="min-h-[48px] px-4 py-3 rounded-full border bg-rose-500/15 hover:bg-rose-600 border-rose-500/35 text-rose-200 hover:text-white text-xs sm:text-sm font-semibold inline-flex items-center justify-start gap-3 transition-colors whitespace-nowrap disabled:opacity-40"
-            >
-              <PhoneOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>End conversation</span>
-            </button>
-
-            {/* Secondary quick actions tucked cleanly under controls */}
-            <div className="hidden lg:flex flex-col gap-2 pt-3 mt-1 border-t border-white/10">
-              <button
-                type="button"
-                onClick={() => screenshotInputRef.current?.click()}
-                className="min-h-[40px] px-3.5 py-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 inline-flex items-center gap-2 whitespace-nowrap"
-              >
-                <Upload className="w-3.5 h-3.5 text-teal-400 shrink-0" aria-hidden="true" />
-                <span>Upload Screenshot</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setShowFullTranscript((p) => !p)}
-                className="min-h-[40px] px-3.5 py-2 rounded-full bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-medium text-slate-300 inline-flex items-center gap-2 whitespace-nowrap"
-              >
-                <MessageSquare className="w-3.5 h-3.5 text-slate-400 shrink-0" aria-hidden="true" />
-                <span>{showFullTranscript ? "Hide Transcript" : "Full Transcript"}</span>
-              </button>
-            </div>
-          </nav>
-
-          {/* Split-Screen Classroom Blackboard Panel (when teaching) */}
-          {isBlackboardOpen && (
-            <div className="lg:w-[430px] xl:w-[470px] shrink-0">
-              <ClassroomBlackboardPanel
-                language={language}
-                lesson={lesson}
-                quiz={quiz}
-                onStartTopic={onStartTopic}
-                onSendText={onSendText}
-                onClose={onToggleBlackboard}
-              />
-            </div>
-          )}
         </div>
 
-        {/* Hidden Screenshot Upload Input */}
-        <input
-          ref={screenshotInputRef}
-          type="file"
-          accept="image/*"
-          className="hidden"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) onUploadScreenshot(file);
-            e.target.value = "";
-          }}
-        />
+        {/* Spacer */}
+        <div className="flex-1" />
 
-        {/* Step-by-Step Action Tracker Card (when guiding through a screen/site) */}
-        {copilotState && (
-          <section
-            aria-label="Step-by-Step Action Tracker"
-            className="bg-[#181B21] border border-white/10 rounded-2xl p-4 space-y-3"
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h2 className="font-display text-sm font-bold text-white">
-                  Step-by-Step Action Tracker · {copilotState.taskTitle}
-                </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  {copilotState.screenSummary}
-                </p>
-              </div>
-              <span className="text-xs font-medium text-teal-300 tabular-nums">
-                {copilotState.steps.filter((s) => s.status === "done").length} of{" "}
-                {copilotState.steps.length} done
+        {/* Signature Frosted Light Glass Bottom Dock (Matching Reference Mockup) */}
+        <div className="relative z-20 safe-bottom px-3.5 sm:px-5 pt-2 flex flex-col items-center gap-2">
+          {/* Subtle non-blocking fallback hints + Retry Live Human action */}
+          {(voiceNotice && language === "rw") || (simliNote && !dataSaver) ? (
+            <div className="flex items-center gap-2 text-[11px] font-medium text-white/95 bg-black/55 backdrop-blur-sm px-3 py-1.5 rounded-full max-w-md">
+              <span className="truncate">
+                {voiceNotice && language === "rw" ? voiceNotice : simliNote}
               </span>
-            </div>
-
-            <div className="px-3.5 py-2.5 rounded-xl bg-teal-950/60 border border-teal-500/30">
-              <p className="text-[11px] font-semibold text-teal-300">
-                Current Step
-              </p>
-              <p className="font-display text-sm sm:text-base font-semibold text-white mt-0.5">
-                {copilotState.currentInstruction}
-              </p>
-            </div>
-
-            <ol className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
-              {copilotState.steps.map((step, idx) => {
-                const isDone = step.status === "done";
-                const isActive = step.status === "active";
-                return (
-                  <li key={step.id || idx}>
-                    <button
-                      type="button"
-                      onClick={() => onMarkStepDone(step.id)}
-                      className={`w-full h-full text-left p-2.5 rounded-xl border transition-colors flex items-start gap-2.5 ${
-                        isActive
-                          ? "bg-[#1F242D] border-teal-500"
-                          : isDone
-                            ? "bg-[#13161B] border-white/5 text-slate-500"
-                            : "bg-[#161920] border-white/10 hover:border-white/20"
-                      }`}
-                    >
-                      <span className="mt-0.5 shrink-0">
-                        {isDone ? (
-                          <CheckCircle2 className="w-4 h-4 text-emerald-400" aria-hidden="true" />
-                        ) : isActive ? (
-                          <ArrowRight className="w-4 h-4 text-teal-400" aria-hidden="true" />
-                        ) : (
-                          <Circle className="w-4 h-4 text-slate-600" aria-hidden="true" />
-                        )}
-                      </span>
-                      <span className="text-xs font-medium leading-snug">
-                        <span className={isDone ? "line-through text-slate-500" : "text-slate-100"}>
-                          {idx + 1}. {step.label}
-                        </span>
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ol>
-          </section>
-        )}
-
-        {/* Bottom Accessible Text Bar + Upload Screenshot + Optional Full Transcript */}
-        <div className="flex flex-col gap-3">
-          <form onSubmit={handleSubmitText} className="flex flex-wrap items-center gap-2.5">
-            <label htmlFor="call-text-input" className="sr-only">
-              Type a message to FrontDesk
-            </label>
-            <input
-              id="call-text-input"
-              type="text"
-              value={textInput}
-              onChange={(e) => setTextInput(e.target.value)}
-              placeholder={
-                language === "rw"
-                  ? "Andika ubutumwa hano cyangwa uvuge kuri mikoro..."
-                  : language === "fr"
-                    ? "Écrivez un message ici ou parlez dans votre microphone..."
-                    : "Type a message here or speak naturally..."
-              }
-              className="flex-1 min-w-[220px] min-h-[44px] px-4 py-2 text-sm bg-[#1B1E24] border border-white/10 rounded-full text-white placeholder:text-slate-400 focus:border-teal-500 focus:outline-none"
-            />
-            <button
-              type="submit"
-              disabled={!textInput.trim()}
-              className="min-h-[44px] px-5 py-2 rounded-full bg-teal-600 hover:bg-teal-500 disabled:bg-[#1B1E24] disabled:text-slate-500 text-white text-sm font-semibold inline-flex items-center gap-1.5 transition-colors shrink-0"
-            >
-              <Send className="w-4 h-4" aria-hidden="true" />
-              <span>Send</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => screenshotInputRef.current?.click()}
-              className="lg:hidden min-h-[44px] px-4 py-2 rounded-full bg-[#1B1E24] border border-white/10 text-slate-200 text-xs font-medium inline-flex items-center gap-1.5 shrink-0"
-            >
-              <Upload className="w-4 h-4 text-teal-400" aria-hidden="true" />
-              <span>Upload Screenshot</span>
-            </button>
-          </form>
-
-          {showFullTranscript && (
-            <div className="bg-[#181B21] border border-white/10 rounded-2xl p-4 max-h-56 overflow-y-auto space-y-2.5">
-              {transcripts.length === 0 ? (
-                <p className="text-xs text-slate-400">
-                  No conversation history yet.
-                </p>
-              ) : (
-                transcripts.map((entry) => (
-                  <div key={entry.id} className="text-xs sm:text-sm leading-relaxed">
-                    <span
-                      className={`font-semibold mr-2 ${
-                        entry.speaker === "assistant"
-                          ? "text-teal-300"
-                          : "text-amber-300"
-                      }`}
-                    >
-                      {entry.speaker === "assistant" ? "FrontDesk:" : "You:"}
-                    </span>
-                    <span className="text-slate-200">{entry.text}</span>
-                  </div>
-                ))
+              {enableSimliAvatar && !dataSaver && simliState !== "connected" && isCallActive && (
+                <button
+                  type="button"
+                  onClick={onReconnectPresenter}
+                  className="text-teal-300 hover:text-teal-200 font-semibold whitespace-nowrap shrink-0 underline underline-offset-2"
+                >
+                  Retry
+                </button>
               )}
             </div>
-          )}
+          ) : null}
 
-          {simliNote && !dataSaver && (
-            <p className="text-xs text-slate-400 text-center">
-              {simliNote}
-            </p>
-          )}
-          {voiceNotice && language === "rw" && (
-            <p className="text-xs text-amber-200/80 text-center">
-              {voiceNotice}
-            </p>
-          )}
+          <div className="w-full max-w-lg lg:max-w-xl bg-white/88 backdrop-blur-xl rounded-[28px] border border-white/70 shadow-2xl overflow-hidden text-slate-900">
+            {/* Upper Row: Live Connection Status + Real-Time Caption + Waveform + Share */}
+            <div className="px-4 sm:px-5 pt-3.5 pb-3 flex items-start justify-between gap-3">
+              <div className="min-w-0 flex-1" aria-live="polite">
+                <div className="flex items-center gap-2">
+                  <h1 className="font-display text-sm sm:text-base font-bold text-slate-900 leading-tight">
+                    {statusHeadline}
+                  </h1>
+                  <span className="text-[11px] text-slate-500 font-medium truncate">
+                    · {currentMission.title}
+                  </span>
+                </div>
+                {isCallActive && latestUser && (
+                  <p className="text-[11px] text-slate-500 truncate mt-0.5">
+                    You: {latestUser.text}
+                  </p>
+                )}
+                <p className="text-xs sm:text-sm text-slate-700 leading-snug mt-0.5 line-clamp-2">
+                  {captionBody}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-1.5 shrink-0 pt-0.5">
+                {/* Compact Reactive Audio Bars */}
+                <div
+                  className="flex items-center gap-[3px] h-7 px-1"
+                  aria-hidden="true"
+                >
+                  {barWeights.map((weight, idx) => (
+                    <span
+                      key={idx}
+                      className={`w-[3px] h-5 rounded-full transition-colors ${
+                        effectiveSpeaking
+                          ? "bg-teal-600 voice-bar-animate"
+                          : isMicActive
+                            ? "bg-emerald-600 voice-bar-animate"
+                            : "bg-slate-400/70"
+                      }`}
+                      style={{
+                        animationDelay: `${idx * 85}ms`,
+                        transform: !isCallActive
+                          ? `scaleY(${Math.max(0.28, weight * 0.55)})`
+                          : activeLevel > 0.05
+                            ? `scaleY(${Math.max(0.28, Math.min(1, 0.25 + activeLevel * weight * 0.9))})`
+                            : `scaleY(${Math.max(0.25, weight * 0.4)})`,
+                      }}
+                    />
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={onToggleScreenShare}
+                  aria-label={
+                    activeFeed === "screen" ? "Stop screen share" : "Share screen or tab"
+                  }
+                  title={
+                    activeFeed === "screen" ? "Stop screen share" : "Share screen or tab"
+                  }
+                  className={`min-h-[40px] min-w-[40px] rounded-full flex items-center justify-center transition-colors ${
+                    activeFeed === "screen"
+                      ? "bg-teal-600 text-white"
+                      : "bg-slate-900/5 hover:bg-slate-900/10 text-slate-800"
+                  }`}
+                >
+                  {activeFeed === "screen" ? (
+                    <MonitorOff className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <Monitor className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+            </div>
+
+            {/* Lower Action Bar */}
+            <div className="px-3.5 sm:px-4 py-2.5 bg-white/65 border-t border-slate-900/8 flex items-center justify-between gap-2">
+              {/* Left: Mission / Sheet Trigger */}
+              <button
+                type="button"
+                onClick={() => setIsMobileSheetOpen(true)}
+                className="min-h-[44px] px-2.5 py-1.5 rounded-2xl hover:bg-slate-900/5 transition-colors flex items-center gap-2.5 min-w-0 text-left lg:pointer-events-none"
+              >
+                <span className="w-9 h-9 rounded-xl bg-slate-900/6 flex items-center justify-center shrink-0 text-slate-800">
+                  <Layers className="w-4 h-4" aria-hidden="true" />
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-xs font-bold text-slate-900 truncate">
+                    {feedLabel}
+                  </span>
+                  <span className="flex items-center gap-0.5 text-[11px] text-slate-600 whitespace-nowrap lg:hidden">
+                    <span>Modes &amp; board</span>
+                    <ChevronUp className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  </span>
+                  <span className="hidden lg:block text-[11px] text-slate-600 whitespace-nowrap">
+                    {dataSaver ? "Data-Saver on" : "Low-latency live"}
+                  </span>
+                </span>
+              </button>
+
+              {/* Right: Camera + Mic + Call/Hangup */}
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={onToggleCamera}
+                  aria-label={isCameraOn ? "Turn off camera" : "Turn on camera"}
+                  title={isCameraOn ? "Turn off camera" : "Turn on camera"}
+                  className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors ${
+                    !isCameraOn
+                      ? "bg-slate-900/10 text-slate-600"
+                      : "bg-slate-900/6 hover:bg-slate-900/12 text-slate-900"
+                  }`}
+                >
+                  {isCameraOn ? (
+                    <Video className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <VideoOff className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  disabled={!isCallActive}
+                  aria-label={isMicActive ? "Mute microphone" : "Unmute microphone"}
+                  className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors disabled:opacity-40 ${
+                    isCallActive && !isMicActive
+                      ? "bg-amber-200 text-amber-950"
+                      : "bg-slate-900/6 hover:bg-slate-900/12 text-slate-900"
+                  }`}
+                >
+                  {isMicActive ? (
+                    <Mic className="w-4 h-4" aria-hidden="true" />
+                  ) : (
+                    <MicOff className="w-4 h-4" aria-hidden="true" />
+                  )}
+                </button>
+
+                {!isCallActive ? (
+                  <button
+                    type="button"
+                    onPointerEnter={onPrewarmSession}
+                    onTouchStart={onPrewarmSession}
+                    onFocus={onPrewarmSession}
+                    onClick={onStartCall}
+                    className="min-h-[44px] px-4 sm:px-5 rounded-full bg-teal-600 hover:bg-teal-700 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold inline-flex items-center gap-2 shadow-sm transition-all whitespace-nowrap shrink-0"
+                  >
+                    <Phone className="w-4 h-4 shrink-0" aria-hidden="true" />
+                    <span>Call</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={onEndCall}
+                    aria-label="End conversation"
+                    className="min-h-[44px] min-w-[44px] rounded-full bg-rose-500 hover:bg-rose-600 active:scale-[0.98] text-white flex items-center justify-center shadow-sm transition-all shrink-0"
+                  >
+                    <PhoneOff className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
         </div>
       </main>
+
+      {/* Desktop & Wide Tablet Side Companion Rail */}
+      <aside
+        aria-label="FrontDesk Companion Workspace"
+        className="hidden lg:flex flex-col w-[368px] xl:w-[404px] h-full bg-white border border-slate-200/90 rounded-[32px] p-4 shadow-sm shrink-0 overflow-hidden"
+      >
+        {renderCompanionContent()}
+      </aside>
+
+      {/* Mobile & Tablet Slide-Up Bottom Sheet */}
+      {isMobileSheetOpen && (
+        <div
+          className="fixed inset-0 z-50 lg:hidden flex flex-col justify-end bg-black/45 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Modes, Steps, Blackboard, and Notes"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setIsMobileSheetOpen(false);
+          }}
+        >
+          <div className="bg-white rounded-t-[28px] max-h-[82dvh] h-[68dvh] flex flex-col shadow-2xl overflow-hidden safe-bottom">
+            <div className="px-4 pt-3 pb-2 flex items-center justify-between border-b border-slate-100 shrink-0">
+              <span className="w-10 h-1.5 rounded-full bg-slate-300 mx-auto absolute left-1/2 -translate-x-1/2 top-2.5" />
+              <span className="font-display text-sm font-bold text-slate-900 pt-1">
+                FrontDesk Tools
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsMobileSheetOpen(false)}
+                aria-label="Close panel"
+                className="min-h-[40px] min-w-[40px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+              >
+                <X className="w-5 h-5" aria-hidden="true" />
+              </button>
+            </div>
+            <div className="flex-1 p-4 min-h-0 overflow-hidden">
+              {renderCompanionContent()}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

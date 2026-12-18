@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Eye, EyeOff, Loader2, RefreshCw, Server, X } from "lucide-react";
 import type { ApiSettingsConfig, ServerConfigStatus } from "../types";
+import { PRESET_SIMLI_FACES } from "../hooks/useSimliPresenter";
 import {
   getBackendUrlOverride,
   getBackendUrlSource,
@@ -18,15 +19,6 @@ interface ApiSettingsDrawerProps {
   onSave: (next: ApiSettingsConfig, reconnectAvatar: boolean) => void;
   onBackendUrlChange?: () => void;
 }
-
-const PRESET_SIMLI_FACES = [
-  { name: "Anna (Default)", id: "14c60d62-6ebf-424d-b626-1f4f91c33b04" },
-  { name: "Zahra", id: "a6d08e06-038a-4b32-84ae-b02e0f0f1140" },
-  { name: "Elena", id: "80459b57-2d66-4ca7-8682-59e1c649bc53" },
-  { name: "Claire", id: "5a83913c-411b-4afd-8432-b7d685e2aee6" },
-  { name: "Lukas", id: "a36d66df-a23d-4569-996b-d0e990019857" },
-  { name: "Mateo", id: "99767950-9d68-4783-a305-9118006d3363" },
-];
 
 export function ApiSettingsDrawer({
   isOpen,

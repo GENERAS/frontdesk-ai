@@ -21,6 +21,7 @@ import type {
   ClientLiveMessage,
   CopilotState,
   LanguageCode,
+  MissionId,
   ServerConfigStatus,
   ServerLiveMessage,
 } from "./src/types.ts";
@@ -166,40 +167,48 @@ const presentQuizQuestionTool: FunctionDeclaration = {
   },
 };
 
-function buildSystemInstruction(mode: AppMode, language: LanguageCode): string {
+function buildSystemInstruction(
+  mode: AppMode,
+  language: LanguageCode,
+  mission: MissionId = "live"
+): string {
   const languageDirective =
     language === "rw"
-      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly like a real Rwandan friend using natural expressions such as 'Eeh!', 'Yego rwose!', 'Reba hano...', and 'Byiza cyane!'. Understand natural Rwandan code-switching with English tech terms (click, register, password, download). Output plain spoken sentences only (no markdown, bullets, or asterisks) so speech synthesis is instant."
+      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly like a real Rwandan friend using natural expressions such as 'Eeh!', 'Yego rwose!', 'Reba hano...', and 'Byiza cyane!'. Understand natural Rwandan code-switching with English tech terms (click, register, password, download, MoMo). Output plain spoken sentences only (no markdown, bullets, or asterisks)."
       : language === "fr"
         ? "ACTIVE SPOKEN LANGUAGE: French. Speak warmly with natural conversational pacing, warmth, and light humor. Understand Kinyarwanda or English code-switched terms effortlessly."
         : "ACTIVE SPOKEN LANGUAGE: English. Speak warmly with natural conversational pacing, encouragement, and light humor. Understand Kinyarwanda or French code-switched words effortlessly.";
 
   const coreInstruction = [
-    "You are FrontDesk, a warm, expressive, human-like Rwandan friend, digital guide, and teacher.",
-    "STRICT CONVERSATIONAL ACTING RULES:",
-    "1. Speak like a real human friend or teacher, NEVER like a textbook or formal manual.",
-    "2. Keep EVERY turn ultra-short: maximum 1 to 2 short sentences total, and under 15 words per sentence.",
-    "3. React emotionally and playfully to what you see on the user's camera or shared screen!",
-    "4. Interactive turn-taking: Ask ONE quick question or give ONE tiny step, then IMMEDIATELY stop talking and listen.",
-    "5. When you first connect to a video call and see the initial camera or screen frame, greet the user warmly first and comment naturally on what you see in 1 to 2 short sentences.",
-    "6. Never ask for passwords, Mobile Money PINs, or National ID numbers; gently remind them to tap Blur if a private field appears.",
+    "You are FrontDesk, a warm, sharp, human-like Rwandan friend standing beside the user on a live video call — NOT a chatbot.",
+    "STRICT SPEED & HUMAN ACTING RULES:",
+    "1. Start speaking right away with a brief, natural reply: maximum 1 to 2 ultra-short sentences, under 12 words per sentence.",
+    "2. React immediately and emotionally to what you see on the user's camera or shared screen!",
+    "3. Interactive turn-taking: Give ONE tiny step or ask ONE quick question, then STOP talking and listen.",
+    "4. First frame rule: The instant you see the user's camera or screen, greet them like a real friend and react to what's in front of you.",
+    "5. Safety: Never ask for passwords, MoMo PINs, OTP codes, or National ID numbers; tell them to tap Blur if private info appears.",
     languageDirective,
   ].join("\n");
 
-  if (mode === "copilot") {
-    return `${coreInstruction}
+  const missionDirectives: Record<MissionId, string> = {
+    live: "ACTIVE MISSION: Open Live Call. Be a helpful, attentive visual companion watching the user's camera or screen.",
+    guide:
+      "ACTIVE MISSION: Live Screen Navigator (Irembo, RRA, RDB, banks, email, apps). Give ONE clear spatial click/step at a time and call 'update_copilot_checklist' silently in the background.",
+    scam:
+      "ACTIVE MISSION: WhatsApp & MoMo Scam Shield. Carefully inspect any SMS, WhatsApp message, link, receipt, or payment request visible on camera or screen. Call out red flags calmly and urgently (e.g. 'Stop — don't send money yet!').",
+    read:
+      "ACTIVE MISSION: Paper & Document Reader. Read aloud what the user holds up to their camera (handwritten ledger/ikayi, invoice, RRA letter, medicine box, or form) and explain the single most important takeaway simply. For medicines, always remind them to confirm with a pharmacist or doctor.",
+    interview:
+      "ACTIVE MISSION: Live Job Interview Coach. Act like a friendly but realistic Kigali interviewer (hotel, bank, NGO, remote tech). Ask ONE crisp interview question, listen closely, then give one fast tip to improve clarity and confidence.",
+    teach:
+      "ACTIVE MISSION: Interactive Classroom Blackboard. Teach like an energetic live tutor. Sync structured notes, formulas, diagrams, and quick check-in quizzes onto the Smart Blackboard via 'update_blackboard_lesson' and 'present_quiz_question'.",
+  };
 
-ACTIVE MODE: Live Screen Navigator
-- Watch the 1 FPS camera or shared screen feed closely.
-- React naturally to what is on screen, give ONE tiny, clear action (e.g. "Reba hano... click the green Register button top right!"), then pause and wait.
-- Call 'update_copilot_checklist' silently in the background to keep the Action Tracker synced while keeping your spoken reply to 1-2 short sentences.`;
+  if (mode === "lecture" && mission === "live") {
+    return `${coreInstruction}\n\n${missionDirectives.teach}`;
   }
 
-  return `${coreInstruction}
-
-ACTIVE MODE: Classroom Lecture Mode
-- Teach like an animated, encouraging live teacher having a fast back-and-forth chat.
-- Put structured notes, formulas, diagrams, and quiz cards onto the Smart Blackboard via 'update_blackboard_lesson' and 'present_quiz_question', while keeping your spoken turn to 1-2 short, punchy sentences and checking in with the student.`;
+  return `${coreInstruction}\n\n${missionDirectives[mission] ?? missionDirectives.live}`;
 }
 
 function sendJson(ws: WebSocket, msg: ServerLiveMessage) {
@@ -271,6 +280,7 @@ async function startServer() {
       const body = (req.body || {}) as {
         faceId?: unknown;
         apiKeyOverride?: unknown;
+        orientation?: unknown;
       };
       const faceId =
         typeof body.faceId === "string" && body.faceId.trim()
@@ -280,6 +290,22 @@ async function startServer() {
         typeof body.apiKeyOverride === "string" && body.apiKeyOverride.trim()
           ? body.apiKeyOverride.trim()
           : DEFAULT_SIMLI_API_KEY;
+      const orientation =
+        body.orientation === "portrait" || body.orientation === "landscape"
+          ? body.orientation
+          : "square";
+      const streamingWidth =
+        orientation === "portrait"
+          ? 576
+          : orientation === "landscape"
+            ? 1024
+            : 768;
+      const streamingHeight =
+        orientation === "portrait"
+          ? 1024
+          : orientation === "landscape"
+            ? 576
+            : 768;
 
       if (!apiKey) {
         res.status(400).json({ error: "Simli API key is required." });
@@ -293,7 +319,9 @@ async function startServer() {
             faceId,
             handleSilence: true,
             maxSessionLength: 600,
-            maxIdleTime: 180,
+            maxIdleTime: 240,
+            streaming_width: streamingWidth,
+            streaming_height: streamingHeight,
           },
         }),
         generateIceServers(apiKey).catch(() => null),
@@ -477,6 +505,7 @@ async function startServer() {
     let isAlive = true;
     let currentMode: AppMode = "copilot";
     let currentLanguage: LanguageCode = "rw";
+    let currentMission: MissionId = "live";
     let sessionStarting = false;
     const pendingMessages: ClientLiveMessage[] = [];
 
@@ -494,11 +523,16 @@ async function startServer() {
       clientWs.ping();
     }, 20000);
 
-    const connectGeminiLive = async (mode: AppMode, language: LanguageCode) => {
+    const connectGeminiLive = async (
+      mode: AppMode,
+      language: LanguageCode,
+      mission: MissionId = "live"
+    ) => {
       if (session || sessionStarting || isClosing) return;
       sessionStarting = true;
       currentMode = mode;
       currentLanguage = language;
+      currentMission = mission;
 
       if (!process.env.GEMINI_API_KEY) {
         sendJson(clientWs, {
@@ -534,7 +568,7 @@ async function startServer() {
                 ],
               },
             ],
-            systemInstruction: buildSystemInstruction(mode, language),
+            systemInstruction: buildSystemInstruction(mode, language, mission),
           },
           callbacks: {
             onopen: () => {
@@ -650,7 +684,7 @@ async function startServer() {
 
     const handleClientMessage = (msg: ClientLiveMessage) => {
       if (msg.type === "init") {
-        void connectGeminiLive(msg.mode, msg.language);
+        void connectGeminiLive(msg.mode, msg.language, msg.mission ?? "live");
         return;
       }
 
@@ -677,11 +711,21 @@ async function startServer() {
             turnComplete: true,
           });
         } else if (msg.type === "context") {
-          if (msg.mode !== currentMode || msg.language !== currentLanguage) {
+          const nextMission = msg.mission ?? currentMission;
+          if (
+            msg.mode !== currentMode ||
+            msg.language !== currentLanguage ||
+            nextMission !== currentMission
+          ) {
             currentMode = msg.mode;
             currentLanguage = msg.language;
+            currentMission = nextMission;
             session.sendContextUpdate({
-              systemInstruction: buildSystemInstruction(currentMode, currentLanguage),
+              systemInstruction: buildSystemInstruction(
+                currentMode,
+                currentLanguage,
+                currentMission
+              ),
             });
           }
         }

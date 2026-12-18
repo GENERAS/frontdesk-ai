@@ -10,6 +10,7 @@ import type {
   BlackboardQuiz,
   CopilotState,
   LanguageCode,
+  MissionId,
   ServerConfigStatus,
 } from "./types";
 import {
@@ -25,12 +26,16 @@ const PROACTIVE_GREETING_INSTRUCTION =
 
 export default function App() {
   const [mode, setMode] = useState<AppMode>("copilot");
+  const [mission, setMission] = useState<MissionId>("live");
   const [language, setLanguage] = useState<LanguageCode>("rw");
   const [dataSaver, setDataSaver] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
 
   const [isCallActive, setIsCallActive] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
+  const [cameraFacing, setCameraFacing] = useState<"user" | "environment">(
+    "user"
+  );
   const [activeFeed, setActiveFeed] = useState<ActivePipFeed>("off");
   const [privacyBlur, setPrivacyBlur] = useState(false);
   const [screenBlockedBanner, setScreenBlockedBanner] = useState(false);
@@ -59,10 +64,13 @@ export default function App() {
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const hasGreetedThisCallRef = useRef(false);
+  const lastFrameSigRef = useRef<string>("");
+  const lastFrameSentAtRef = useRef<number>(0);
 
   const isCallActiveRef = useRef(isCallActive);
   const activeFeedRef = useRef(activeFeed);
   const isCameraOnRef = useRef(isCameraOn);
+  const cameraFacingRef = useRef(cameraFacing);
   const privacyBlurRef = useRef(privacyBlur);
   const dataSaverRef = useRef(dataSaver);
 
@@ -75,6 +83,9 @@ export default function App() {
   useEffect(() => {
     isCameraOnRef.current = isCameraOn;
   }, [isCameraOn]);
+  useEffect(() => {
+    cameraFacingRef.current = cameraFacing;
+  }, [cameraFacing]);
   useEffect(() => {
     privacyBlurRef.current = privacyBlur;
   }, [privacyBlur]);
@@ -123,6 +134,7 @@ export default function App() {
 
   const live = useLiveSession({
     mode,
+    mission,
     language,
     dataSaver,
     apiSettings,
@@ -164,32 +176,59 @@ export default function App() {
 
     hasGreetedThisCallRef.current = true;
     try {
-      await live.ensureSession();
-      const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
+      await Promise.all([
+        live.ensureSession(),
+        !dataSaverRef.current ? simli.waitUntilReady(1800) : Promise.resolve(false),
+      ]);
+      const sourceKind =
+        activeFeedRef.current === "webcam" ? "webcam" : "screen";
+      const captured = captureVideoFrameAsJpeg(
+        videoEl,
+        dataSaverRef.current,
+        sourceKind
+      );
       if (captured?.base64) {
         live.sendVideoFrame(captured.base64);
+        lastFrameSigRef.current = captured.signature;
+        lastFrameSentAtRef.current = Date.now();
       }
       await live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
     } catch {
       // Connection error already surfaced via live.errorMessage
     }
-  }, [live]);
+  }, [live, simli]);
 
-  // Continuous 1 FPS JPEG streaming whenever Webcam or Shared Screen is active
+  // Continuous 1 FPS smart JPEG streaming with signature diffing & 4s heartbeat
   useEffect(() => {
     const shouldStreamVideo =
       isCallActive &&
       ((activeFeed === "webcam" && isCameraOn) || activeFeed === "screen");
     if (!shouldStreamVideo) return;
 
+    lastFrameSigRef.current = "";
+    lastFrameSentAtRef.current = 0;
+
     const timer = window.setInterval(() => {
       if (privacyBlurRef.current && activeFeedRef.current === "screen") return;
       const videoEl = pipVideoRef.current;
       if (!videoEl || videoEl.videoWidth === 0) return;
-      const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
-      if (captured?.base64) {
-        live.sendVideoFrame(captured.base64);
-      }
+      const sourceKind =
+        activeFeedRef.current === "webcam" ? "webcam" : "screen";
+      const captured = captureVideoFrameAsJpeg(
+        videoEl,
+        dataSaverRef.current,
+        sourceKind
+      );
+      if (!captured?.base64) return;
+      const now = Date.now();
+      const unchanged =
+        captured.signature &&
+        captured.signature === lastFrameSigRef.current &&
+        now - lastFrameSentAtRef.current < 4000;
+      if (unchanged) return;
+      lastFrameSigRef.current = captured.signature;
+      lastFrameSentAtRef.current = now;
+      live.sendVideoFrame(captured.base64);
     }, 1000);
 
     return () => window.clearInterval(timer);
@@ -220,6 +259,10 @@ export default function App() {
     hasGreetedThisCallRef.current = false;
     setScreenBlockedBanner(false);
 
+    if (!dataSaverRef.current && apiSettings.enableSimliAvatar) {
+      void simli.startSimli();
+    }
+
     const sessionPromise = live.ensureSession().then(
       () => true,
       () => false
@@ -227,7 +270,11 @@ export default function App() {
 
     try {
       const mediaStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        video: {
+          facingMode: cameraFacingRef.current,
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
         audio: {
           echoCancellation: true,
           noiseSuppression: true,
@@ -240,6 +287,8 @@ export default function App() {
       setActiveFeed("webcam");
       isCameraOnRef.current = true;
       activeFeedRef.current = "webcam";
+      lastFrameSigRef.current = "";
+      lastFrameSentAtRef.current = 0;
 
       if (pipVideoRef.current) {
         pipVideoRef.current.srcObject = mediaStream;
@@ -251,7 +300,7 @@ export default function App() {
 
       await live.startMicrophone(mediaStream);
 
-      // Fallback timer in case onLoadedData fired before session resolved
+      // Fast 180ms fallback in case onLoadedData fired before session resolved
       setTimeout(() => {
         if (isCallActiveRef.current && !hasGreetedThisCallRef.current) {
           if (pipVideoRef.current && pipVideoRef.current.videoWidth > 0) {
@@ -264,7 +313,7 @@ export default function App() {
             );
           }
         }
-      }, 650);
+      }, 180);
     } catch {
       // Webcam blocked or unavailable: still try audio-only mic + greet warmly
       setIsCameraOn(false);
@@ -275,13 +324,16 @@ export default function App() {
       await live.startMicrophone();
       if (!hasGreetedThisCallRef.current) {
         hasGreetedThisCallRef.current = true;
+        if (!dataSaverRef.current && apiSettings.enableSimliAvatar) {
+          await simli.waitUntilReady(1800);
+        }
         await live.sendTextPrompt(
           "You have just connected to a live video call with the user (their camera is currently unavailable). Greet them warmly as FrontDesk in their selected language and offer help with their screen or a lesson.",
           false
         );
       }
     }
-  }, [live, sendProactiveGreetingWithFrame]);
+  }, [apiSettings.enableSimliAvatar, live, sendProactiveGreetingWithFrame, simli]);
 
   const handleEndCall = useCallback(() => {
     setIsCallActive(false);
@@ -316,11 +368,17 @@ export default function App() {
 
     try {
       const videoStream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+        video: {
+          facingMode: cameraFacingRef.current,
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
         audio: false,
       });
       webcamStreamRef.current = videoStream;
       setIsCameraOn(true);
+      lastFrameSigRef.current = "";
+      lastFrameSentAtRef.current = 0;
       if (activeFeed !== "screen") {
         setActiveFeed("webcam");
       }
@@ -328,6 +386,82 @@ export default function App() {
       setIsCameraOn(false);
     }
   }, [activeFeed, isCameraOn, stopWebcamTracks]);
+
+  const handleFlipCamera = useCallback(async () => {
+    const nextFacing: "user" | "environment" =
+      cameraFacingRef.current === "user" ? "environment" : "user";
+    setCameraFacing(nextFacing);
+    cameraFacingRef.current = nextFacing;
+    lastFrameSigRef.current = "";
+    lastFrameSentAtRef.current = 0;
+
+    if (!isCameraOnRef.current) return;
+
+    const existingAudioTracks = webcamStreamRef.current
+      ? webcamStreamRef.current.getAudioTracks()
+      : [];
+
+    if (webcamStreamRef.current) {
+      for (const track of webcamStreamRef.current.getVideoTracks()) {
+        track.stop();
+      }
+    }
+
+    try {
+      const nextVideoStream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: nextFacing,
+          width: { ideal: 640 },
+          height: { ideal: 480 },
+        },
+        audio: false,
+      });
+      const combined = new MediaStream([
+        ...existingAudioTracks,
+        ...nextVideoStream.getVideoTracks(),
+      ]);
+      webcamStreamRef.current = combined;
+      setIsCameraOn(true);
+      if (activeFeedRef.current !== "screen") {
+        setActiveFeed("webcam");
+        if (pipVideoRef.current) {
+          pipVideoRef.current.srcObject = combined;
+          void pipVideoRef.current.play().catch(() => undefined);
+        }
+      }
+    } catch {
+      // Fallback: restore previous facing lens if rear camera is unavailable
+      const fallbackFacing: "user" | "environment" =
+        nextFacing === "environment" ? "user" : "environment";
+      setCameraFacing(fallbackFacing);
+      cameraFacingRef.current = fallbackFacing;
+      try {
+        const restoredStream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: fallbackFacing,
+            width: { ideal: 640 },
+            height: { ideal: 480 },
+          },
+          audio: false,
+        });
+        const combined = new MediaStream([
+          ...existingAudioTracks,
+          ...restoredStream.getVideoTracks(),
+        ]);
+        webcamStreamRef.current = combined;
+        setIsCameraOn(true);
+        if (activeFeedRef.current !== "screen" && pipVideoRef.current) {
+          pipVideoRef.current.srcObject = combined;
+          void pipVideoRef.current.play().catch(() => undefined);
+        }
+      } catch {
+        setIsCameraOn(false);
+        if (activeFeedRef.current === "webcam") {
+          setActiveFeed("off");
+        }
+      }
+    }
+  }, []);
 
   const handleToggleScreenShare = useCallback(async () => {
     if (activeFeed === "screen") {
@@ -381,9 +515,15 @@ export default function App() {
       setTimeout(() => {
         const videoEl = pipVideoRef.current;
         if (videoEl && videoEl.videoWidth > 0 && !privacyBlurRef.current) {
-          const captured = captureVideoFrameAsJpeg(videoEl, dataSaverRef.current);
+          const captured = captureVideoFrameAsJpeg(
+            videoEl,
+            dataSaverRef.current,
+            "screen"
+          );
           if (captured?.base64) {
             live.sendVideoFrame(captured.base64);
+            lastFrameSigRef.current = captured.signature;
+            lastFrameSentAtRef.current = Date.now();
             if (!hasGreetedThisCallRef.current) {
               hasGreetedThisCallRef.current = true;
               void live.sendTextPrompt(PROACTIVE_GREETING_INSTRUCTION, false);
@@ -395,7 +535,7 @@ export default function App() {
             }
           }
         }
-      }, 650);
+      }, 240);
     } catch (err) {
       console.warn("getDisplayMedia failed or blocked in iframe:", err);
       // Keep webcam active in PiP and display clear iframe instruction banner
@@ -443,10 +583,43 @@ export default function App() {
     setActiveFeed(isCameraOn && webcamStreamRef.current ? "webcam" : "off");
   }, [isCameraOn]);
 
+  const handleMissionChange = useCallback(
+    (nextMission: MissionId) => {
+      setMission(nextMission);
+      const isTeach = nextMission === "teach";
+      setMode(isTeach ? "lecture" : "copilot");
+      setIsBlackboardOpen(isTeach);
+      if (
+        isCallActiveRef.current &&
+        (nextMission === "scam" ||
+          nextMission === "read" ||
+          nextMission === "guide")
+      ) {
+        const videoEl = pipVideoRef.current;
+        if (videoEl && videoEl.videoWidth > 0 && !privacyBlurRef.current) {
+          const sourceKind =
+            activeFeedRef.current === "webcam" ? "webcam" : "screen";
+          const captured = captureVideoFrameAsJpeg(
+            videoEl,
+            dataSaverRef.current,
+            sourceKind
+          );
+          if (captured?.base64) {
+            live.sendVideoFrame(captured.base64);
+            lastFrameSigRef.current = captured.signature;
+            lastFrameSentAtRef.current = Date.now();
+          }
+        }
+      }
+    },
+    [live]
+  );
+
   const handleToggleBlackboard = useCallback(() => {
     setIsBlackboardOpen((prev) => {
       const next = !prev;
       setMode(next ? "lecture" : "copilot");
+      setMission(next ? "teach" : "live");
       return next;
     });
   }, []);
@@ -463,17 +636,61 @@ export default function App() {
     });
   }, [apiSettings.enableSimliAvatar, live.isConnected, simli]);
 
+  const handleSelectPresenterFace = useCallback(
+    (faceId: string) => {
+      setApiSettings((prev) => ({
+        ...prev,
+        simliFaceId: faceId,
+        enableSimliAvatar: true,
+      }));
+      if (!dataSaverRef.current && isCallActiveRef.current) {
+        void simli.startSimli(faceId, true);
+      }
+    },
+    [simli]
+  );
+
+  const handleReconnectPresenter = useCallback(() => {
+    if (!dataSaverRef.current && apiSettings.enableSimliAvatar) {
+      void simli.startSimli(apiSettings.simliFaceId, true);
+    }
+  }, [apiSettings.enableSimliAvatar, apiSettings.simliFaceId, simli]);
+
+  // Drive Simli Trinity-2 live camera framing (lean-in when listening, relaxed when speaking)
+  useEffect(() => {
+    if (!simli.isSimliActive) return;
+    if (simli.simliSpeaking || live.status === "explaining") {
+      simli.setPresenterMotion("speaking");
+    } else if (isCallActive && live.isMicActive) {
+      simli.setPresenterMotion("listening");
+    } else {
+      simli.setPresenterMotion("idle");
+    }
+  }, [
+    isCallActive,
+    live.isMicActive,
+    live.status,
+    simli.isSimliActive,
+    simli.simliSpeaking,
+    simli.setPresenterMotion,
+  ]);
+
+  // Drive real 3D Trinity-2 head nod on VAD micro-acknowledgment
+  useEffect(() => {
+    if (live.isNodding && simli.isSimliActive) {
+      simli.triggerNod();
+    }
+  }, [live.isNodding, simli.isSimliActive, simli.triggerNod]);
+
   const handleSaveSettings = useCallback(
     (next: ApiSettingsConfig, reconnectAvatar: boolean) => {
       setApiSettings(next);
       if (reconnectAvatar) {
-        void simli.stopSimli().then(() => {
-          if (next.enableSimliAvatar && !dataSaver) {
-            setTimeout(() => {
-              void simli.startSimli();
-            }, 150);
-          }
-        });
+        if (next.enableSimliAvatar && !dataSaver) {
+          void simli.startSimli(next.simliFaceId, true);
+        } else {
+          void simli.stopSimli();
+        }
       }
     },
     [dataSaver, simli]
@@ -518,6 +735,7 @@ export default function App() {
 
   const handleStartTopic = useCallback(
     (topic: string) => {
+      setMission("teach");
       setMode("lecture");
       setIsBlackboardOpen(true);
       setBlackboardQuiz(null);
@@ -571,6 +789,8 @@ export default function App() {
       <VideoCallStage
         language={language}
         onLanguageChange={setLanguage}
+        mission={mission}
+        onMissionChange={handleMissionChange}
         dataSaver={dataSaver}
         onToggleDataSaver={handleToggleDataSaver}
         onOpenSettings={() => setIsSettingsOpen(true)}
@@ -578,6 +798,8 @@ export default function App() {
         status={live.status}
         isMicActive={live.isMicActive}
         isCameraOn={isCameraOn}
+        cameraFacing={cameraFacing}
+        onFlipCamera={() => void handleFlipCamera()}
         activeFeed={activeFeed}
         privacyBlur={privacyBlur}
         onTogglePrivacyBlur={() => setPrivacyBlur((prev) => !prev)}
@@ -592,6 +814,10 @@ export default function App() {
         simliState={simli.simliState}
         simliSpeaking={simli.simliSpeaking}
         simliNote={simli.simliNote}
+        simliFaceId={apiSettings.simliFaceId}
+        enableSimliAvatar={apiSettings.enableSimliAvatar}
+        onSelectPresenterFace={handleSelectPresenterFace}
+        onReconnectPresenter={handleReconnectPresenter}
         voiceNotice={live.voiceNotice}
         inputLevel={live.inputLevel}
         outputLevel={live.outputLevel}
@@ -603,6 +829,7 @@ export default function App() {
         onToggleBlackboard={handleToggleBlackboard}
         lesson={blackboardLesson}
         quiz={blackboardQuiz}
+        onPrewarmSession={live.prewarmSession}
         onStartCall={() => void handleStartCall()}
         onEndCall={handleEndCall}
         onToggleMute={() => void live.toggleMicrophone()}
