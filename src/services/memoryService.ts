@@ -1,7 +1,9 @@
 import type {
   AccessibilityPrefs,
   CopilotState,
+  ExplanationDepth,
   GeminiVoiceName,
+  InteractionFormat,
   LanguageCode,
   MissionId,
   SavedTaskRecord,
@@ -23,6 +25,8 @@ export const DEFAULT_ACCESSIBILITY_PREFS: AccessibilityPrefs = {
   slowSpeech: false,
   cameraDescriptions: true,
   proactivity: "helpful",
+  depthLevel: 2,
+  responseFormat: "auto",
 };
 
 const VALID_VOICES = new Set<GeminiVoiceName>([
@@ -49,6 +53,26 @@ export function loadAccessibilityPrefs(): AccessibilityPrefs {
       parsed.proactivity === "guided"
         ? parsed.proactivity
         : "helpful";
+    const rawDepth = Number(parsed.depthLevel);
+    const depthLevel: ExplanationDepth =
+      rawDepth === 1 || rawDepth === 2 || rawDepth === 3 || rawDepth === 4 || rawDepth === 5
+        ? rawDepth
+        : 2;
+    const validFormats = new Set<InteractionFormat>([
+      "auto",
+      "concise",
+      "detailed",
+      "lesson",
+      "debate",
+      "report",
+      "discussion",
+      "step_by_step",
+      "research",
+    ]);
+    const responseFormat: InteractionFormat =
+      parsed.responseFormat && validFormats.has(parsed.responseFormat)
+        ? parsed.responseFormat
+        : "auto";
     return {
       readAloud: Boolean(parsed.readAloud),
       liveCaptions:
@@ -64,6 +88,8 @@ export function loadAccessibilityPrefs(): AccessibilityPrefs {
           ? parsed.cameraDescriptions
           : true,
       proactivity,
+      depthLevel,
+      responseFormat,
     };
   } catch {
     return DEFAULT_ACCESSIBILITY_PREFS;

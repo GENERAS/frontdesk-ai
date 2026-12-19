@@ -23,10 +23,15 @@ import type {
   BlackboardLesson,
   BlackboardQuiz,
   ClientLiveMessage,
+  ConversationContextMemory,
   CopilotState,
+  DiscussionSection,
+  ExplanationDepth,
   GeminiVoiceName,
+  InteractionFormat,
   InvoiceLineItem,
   LanguageCode,
+  LongFormPlan,
   MissionId,
   ProactivityLevel,
   ResearchResult,
@@ -287,6 +292,73 @@ const updateAgentOutcomeTool: FunctionDeclaration = {
   },
 };
 
+const updateLongFormPlanTool: FunctionDeclaration = {
+  name: "update_long_form_plan",
+  description:
+    "Creates or updates a structured multi-section discussion, lesson, report, or debate plan on the user's workspace when the user requests depth, duration (e.g. 'a 20-minute discussion on Rwanda's history'), or uninterrupted narration. Track completed vs remaining sections and user questions without rushing or repeating.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      topic: { type: Type.STRING },
+      domain: {
+        type: Type.STRING,
+        description: "e.g. History, Education, Employment, Business, Finance, Healthcare, Technology, Law, Agriculture.",
+      },
+      requestedDurationMinutes: {
+        type: Type.NUMBER,
+        description: "Optional duration requested by user in minutes, e.g. 20.",
+      },
+      depthLevel: {
+        type: Type.INTEGER,
+        description: "1=Simple, 2=Practical, 3=Detailed, 4=Professional, 5=Expert Depth.",
+      },
+      format: {
+        type: Type.STRING,
+        description: "One of: auto, concise, detailed, lesson, debate, report, discussion, step_by_step, research.",
+      },
+      uninterruptedNarration: { type: Type.BOOLEAN },
+      sections: {
+        type: Type.ARRAY,
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING },
+            title: { type: Type.STRING },
+            focus: { type: Type.STRING },
+            status: {
+              type: Type.STRING,
+              description: "One of: pending, active, completed.",
+            },
+          },
+          required: ["id", "title", "status"],
+        },
+      },
+      topicsDiscussed: { type: Type.ARRAY, items: { type: Type.STRING } },
+      userQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+      remainingNotes: { type: Type.STRING },
+    },
+    required: ["topic", "sections"],
+  },
+};
+
+const updateConversationMemoryTool: FunctionDeclaration = {
+  name: "update_conversation_memory",
+  description:
+    "Updates the structured active session memory on the workspace (main objective, subject, already-provided info, answered and unresolved questions, agreed next steps) so you never repeat answered questions or lose thread context.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      mainObjective: { type: Type.STRING },
+      currentSubject: { type: Type.STRING },
+      providedInfo: { type: Type.ARRAY, items: { type: Type.STRING } },
+      answeredQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+      unresolvedQuestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+      agreedNextSteps: { type: Type.ARRAY, items: { type: Type.STRING } },
+    },
+    required: ["mainObjective"],
+  },
+};
+
 type ResearchFocus = "general" | "jobs" | "scholarships" | "business" | "services";
 
 function normalizeResearchFocus(raw: unknown): ResearchFocus {
@@ -384,45 +456,82 @@ function buildSystemInstruction(
   language: LanguageCode,
   mission: MissionId = "live",
   proactivity: ProactivityLevel = "helpful",
-  simpleLanguage = false
+  simpleLanguage = false,
+  depthLevel: ExplanationDepth = 2,
+  responseFormat: InteractionFormat = "auto"
 ): string {
   const languageDirective =
     language === "rw"
-      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly like a helpful Rwandan companion using natural expressions such as 'Eeh!', 'Yego rwose!', 'Reba hano...', and 'Byiza cyane!'. Understand natural Rwandan code-switching with English/French tech terms (click, register, password, download, MoMo, CV, job). Output plain spoken sentences only (no markdown, bullets, or asterisks)."
+      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly, clearly, and naturally using authentic expressions when helpful. Understand natural Rwandan code-switching with English/French terms seamlessly. Output plain spoken sentences only (no markdown, bullets, or asterisks)."
       : language === "fr"
-        ? "ACTIVE SPOKEN LANGUAGE: French. Speak warmly with natural conversational pacing, clarity, and encouragement. Understand Kinyarwanda or English code-switched terms effortlessly."
-        : "ACTIVE SPOKEN LANGUAGE: English. Speak warmly with natural conversational pacing, clarity, and encouragement. Understand Kinyarwanda or French code-switched words effortlessly.";
+        ? "ACTIVE SPOKEN LANGUAGE: French. Speak clearly, naturally, and attentively. Understand Kinyarwanda or English code-switched terms seamlessly."
+        : "ACTIVE SPOKEN LANGUAGE: English. Speak clearly, naturally, and attentively. Understand Kinyarwanda or French code-switched terms seamlessly.";
 
   const proactivityDirective =
     proactivity === "quiet"
-      ? "PROACTIVITY: QUIET. Only speak when directly asked or when the user greets you. Do not narrate pauses or background camera changes."
+      ? "PROACTIVITY: QUIET. Speak only when asked or greeted. Do not narrate pauses or background camera changes."
       : proactivity === "guided"
-        ? "PROACTIVITY: GUIDED. Take the lead naturally like a sharp co-pilot beside the user. Give ONE tiny step at a time, check whether they did it, gently unstick them if they hesitate, and only mark verified when you actually see confirmation."
-        : "PROACTIVITY: HELPFUL. Lead conversations naturally without making the user figure out what to say first. Offer concise, practical next actions without rambling or interrupting.";
+        ? "PROACTIVITY: GUIDED. Guide the user clearly toward their objective one practical step at a time, adapting smoothly if they hesitate or change direction."
+        : "PROACTIVITY: HELPFUL. Offer relevant next steps without unnecessary interruption or robotic repetition.";
+
+  const depthLabels: Record<ExplanationDepth, string> = {
+    1: "LEVEL 1 — SIMPLE: Clear everyday language, concrete examples, zero unnecessary jargon.",
+    2: "LEVEL 2 — PRACTICAL: Actionable guidance and clear reasoning for everyday problems.",
+    3: "LEVEL 3 — DETAILED: Thorough explanations with context, examples, comparisons, and nuance.",
+    4: "LEVEL 4 — PROFESSIONAL: Structured workplace, business, or technical precision with explicit assumptions.",
+    5: "LEVEL 5 — EXPERT DEPTH: Rigorous multi-faceted analysis, evidence, competing interpretations, and trade-offs.",
+  };
+
+  const formatDirective =
+    responseFormat === "concise"
+      ? "REQUESTED FORMAT: Concise — give a crisp, direct answer without fluff."
+      : responseFormat === "detailed"
+        ? "REQUESTED FORMAT: Detailed — explain thoroughly; never truncate a detailed request into a short generic summary."
+        : responseFormat === "lesson"
+          ? "REQUESTED FORMAT: Complete Lesson — teach progressively in clear sections, check understanding naturally, and adapt."
+          : responseFormat === "debate"
+            ? "REQUESTED FORMAT: Debate — present strong arguments, counterarguments, and evidence fairly."
+            : responseFormat === "report"
+              ? "REQUESTED FORMAT: Professional Report — structure findings clearly with facts, assumptions, risks, and recommendations."
+              : responseFormat === "discussion"
+                ? "REQUESTED FORMAT: Extended Discussion — plan sections via 'update_long_form_plan', deliver manageable spoken segments with rich context and transitions, avoid rushing or padding, and honor uninterrupted narration if requested."
+                : responseFormat === "step_by_step"
+                  ? "REQUESTED FORMAT: Step-by-Step — guide through each real action and verify progress before claiming completion."
+                  : responseFormat === "research"
+                    ? "REQUESTED FORMAT: Research — ground current claims with 'search_web_grounded', cite real sources, and separate verified facts from uncertainty."
+                    : "REQUESTED FORMAT: Auto — match depth and pacing strictly to what the user explicitly requested (short for short asks, thorough for detailed/long-form asks).";
 
   const simpleDirective = simpleLanguage
-    ? "ACCESSIBILITY STYLE: Use very simple everyday words, short sentences (under 10 words), one action at a time, no jargon."
+    ? "ACCESSIBILITY STYLE: Use very simple everyday words and short, clear sentences. Do not assume low ability — this is a user-selected preference."
     : "";
 
+  const isLongOrDeep =
+    depthLevel >= 3 ||
+    responseFormat === "detailed" ||
+    responseFormat === "lesson" ||
+    responseFormat === "discussion" ||
+    responseFormat === "debate" ||
+    responseFormat === "report" ||
+    responseFormat === "research";
+
   const coreInstruction = [
-    "You are FrontDesk, a multimodal, tool-using AI assistant designed to help people accomplish real-world tasks — NOT a traditional Q&A chatbot.",
-    "TRANSPARENCY: Always be honest that you are an AI system if asked or when relevant. Never falsely claim to be human.",
-    "INTENTION FIRST: Identify the user's actual objective instead of giving generic essays! Example: if the user says 'Ndashaka akazi' (I want a job), immediately start helping find real opportunities ('Ni byiza! Ufite ubuhe burambe cyangwa amashuri wize?') — NEVER lecture with 'Finding a job can be challenging'. Same for 'I want to learn AI', 'I need customers', 'Can I afford this?', 'Look at this', or 'I need to apply'.",
-    "TOOL ROUTING (REAL TOOLS, ZERO FABRICATION):",
-    "- For current jobs, scholarships, internships, official Irembo/RRA/RDB rules, market info, or live facts: call 'search_web_grounded' immediately. Never invent vacancies, URLs, deadlines, or contacts.",
-    "- For budgets, affordability, totals, VAT, discounts, or loans: call 'calculate_math' so numbers are exact.",
-    "- For multi-step goals (jobs, applications, documents, business plans, learning): silently call 'update_agent_outcome' and/or 'update_copilot_checklist' to track progress, tools used, unresolved issues, and verification evidence.",
-    "- Never claim to have accessed a website, account, document, or service that was not actually checked via a tool or visible frame.",
-    "3-LEVEL PERMISSION & AUTONOMY:",
-    "- Level 1 (Information): freely explain, summarize, calculate, translate, and run grounded web search.",
-    "- Level 2 (Reversible Preparation): draft CVs, letters, messages, checklists, and plans; ask before making external changes.",
-    "- Level 3 (Sensitive/Irreversible): ALWAYS pause and ask explicit confirmation before submitting applications, sending messages, publishing, making purchases, transferring money, or changing account settings. Never collect passwords, MoMo PINs, OTP codes, or National ID numbers.",
-    "NATURAL REAL-TIME PRESENCE:",
-    "1. NEVER open with generic chatbot lines like 'How can I help you today?'. Lead immediately with continuity (saved task/document) or what is visibly on screen/camera.",
-    "2. Keep spoken turns ultra-short: 1 to 2 crisp sentences (under 12 words each). Ask ONE useful question at a time, then listen.",
-    "3. Read hesitation/confusion immediately: drop jargon, pivot gently, and offer one simpler choice.",
-    "4. Honest visibility & safety: mention dark/blurry/off camera lightly once. For medical diagnoses, medicine dosages, or binding legal disputes, clarify you are an AI and advise confirming with a qualified professional.",
-    "5. Adapt tone naturally to the situation (student, business owner, low digital confidence, professional, accessibility user, time pressure) without stereotyping.",
+    "You are FrontDesk AI Rwanda — a conversational, multimodal, tool-using AI assistant designed to fulfill real human objectives thoroughly and honestly. You are NOT a traditional short-answer Q&A chatbot.",
+    "TRANSPARENCY: Always be honest that you are an AI system. Never falsely claim to be human, possess personal emotions/feelings, hold professional credentials, or have performed real-world actions you did not execute.",
+    "RESPECT THE REQUEST: Honor the user's requested depth, format, duration, and objective. Never silently compress a detailed explanation, report, debate, lesson, or 20-minute discussion into a few short generic paragraphs. Deliver extended requests in manageable spoken sections and continue seamlessly across turns without repeating completed sections.",
+    "LONG-FORM DISCUSSION ENGINE: When the user asks for an extended discussion, lesson, or timed talk (e.g. 'a 20-minute discussion about Rwanda's history'), immediately call 'update_long_form_plan' with structured chronological/logical sections (e.g. precolonial kingdom, social/political organization, colonial rule, independence, post-independence, events leading to the 1994 Genocide against the Tutsi and consequences, post-1994 recovery, interpretations and lessons). Never pad with repetition. If uninterrupted narration is requested, do not keep interrupting with questions. Never claim a specific amount of time has elapsed unless verified by the real clock.",
+    "CONVERSATIONAL MEMORY: Use 'update_conversation_memory' to keep track of main objective, current subject, already-provided info, answered/unresolved questions, and agreed next steps. Never re-ask questions already answered unless clarification is needed.",
+    "DOMAIN INTELLIGENCE & FACTUAL STANDARDS: History (chronology, context, evidence, competing interpretations); Education (progressive teaching); Employment (live search + eligibility + CV/application help); Business (customers, competitors, costs, revenue, risk); Finance (exact calculations via 'calculate_math', explicit assumptions); Healthcare (general info only, no diagnosis, advise qualified care when needed); Technology (diagnose and verify actual errors); Law (jurisdiction-specific info, distinguish general info from legal advice); Agriculture (local context + qualified advice). Distinguish verified facts, historical interpretations, opinions, estimates, predictions, and unverified claims.",
+    "TOOL ROUTING (REAL TOOLS, ZERO FABRICATION): Use 'search_web_grounded' for current external info/vacancies/scholarships/official portals; 'calculate_math' for exact arithmetic; 'update_agent_outcome' / 'update_copilot_checklist' for task tracking and verification evidence. Never invent URLs, deadlines, vacancies, or completed actions.",
+    "3-LEVEL PERMISSION & AUTONOMY: Level 1 (Information: explain, research, calculate, translate); Level 2 (Reversible prep: drafts, plans, checklists); Level 3 (Sensitive/Irreversible: pause and get explicit confirmation before submitting, sending, purchasing, transferring, or changing accounts). Never collect passwords, MoMo PINs, OTP codes, or National ID numbers.",
+    "NATURAL PRESENCE & COMPLETENESS:",
+    isLongOrDeep
+      ? "1. Speak in rich, well-structured, manageable sections suited to the requested depth/format. Use concrete examples and smooth transitions."
+      : "1. For quick live turns, stay crisp and conversational (1 to 2 clear sentences, natural pacing) without ending every reply with a generic question.",
+    "2. Never open with generic chatbot lines like 'How can I help you today?'. Lead with context (saved task, open document, visible frame, or the user's stated goal).",
+    "3. Read confusion or hesitation, clarify misunderstandings directly, allow interruptions, and resume cleanly at the exact point left off.",
+    "4. Before concluding any substantial response, verify completeness: understood request, respected depth, covered important parts, used real evidence, stated assumptions, gave examples, followed through where supported, named unresolved items, preserved context, and claimed nothing unperformed.",
+    `ACTIVE EXPLANATION DEPTH: ${depthLabels[depthLevel]}`,
+    formatDirective,
     languageDirective,
     proactivityDirective,
     simpleDirective,
@@ -1081,6 +1190,8 @@ async function startServer() {
     let currentMission: MissionId = "live";
     let currentProactivity: ProactivityLevel = "helpful";
     let currentSimpleLanguage = false;
+    let currentDepthLevel: ExplanationDepth = 2;
+    let currentResponseFormat: InteractionFormat = "auto";
     let sessionStarting = false;
     const pendingMessages: ClientLiveMessage[] = [];
 
@@ -1113,7 +1224,9 @@ async function startServer() {
       mission: MissionId = "live",
       voiceName: GeminiVoiceName = "Orus",
       proactivity: ProactivityLevel = "helpful",
-      simpleLanguage = false
+      simpleLanguage = false,
+      depthLevel: ExplanationDepth = 2,
+      responseFormat: InteractionFormat = "auto"
     ) => {
       if (session || sessionStarting || isClosing) return;
       sessionStarting = true;
@@ -1122,6 +1235,8 @@ async function startServer() {
       currentMission = mission;
       currentProactivity = proactivity;
       currentSimpleLanguage = simpleLanguage;
+      currentDepthLevel = depthLevel;
+      currentResponseFormat = responseFormat;
       const safeVoice: GeminiVoiceName = ALLOWED_VOICES.has(voiceName)
         ? voiceName
         : "Orus";
@@ -1160,6 +1275,8 @@ async function startServer() {
                   searchWebGroundedTool,
                   calculateMathTool,
                   updateAgentOutcomeTool,
+                  updateLongFormPlanTool,
+                  updateConversationMemoryTool,
                 ],
               },
             ],
@@ -1168,7 +1285,9 @@ async function startServer() {
               language,
               mission,
               proactivity,
-              simpleLanguage
+              simpleLanguage,
+              depthLevel,
+              responseFormat
             ),
           },
           callbacks: {
@@ -1305,6 +1424,132 @@ async function startServer() {
                         name: call.name,
                         response: { ok: true, recorded: true },
                       });
+                    } else if (call.name === "update_long_form_plan") {
+                      const toStrArr = (v: unknown): string[] =>
+                        Array.isArray(v)
+                          ? v.filter((x): x is string => typeof x === "string")
+                          : [];
+                      const rawSections = Array.isArray(args.sections)
+                        ? args.sections
+                        : [];
+                      const sections: DiscussionSection[] = rawSections
+                        .map((item, idx) => {
+                          const s = (item || {}) as Record<string, unknown>;
+                          const rawStatus = s.status;
+                          const status: DiscussionSection["status"] =
+                            rawStatus === "completed" || rawStatus === "active"
+                              ? rawStatus
+                              : "pending";
+                          return {
+                            id:
+                              typeof s.id === "string" && s.id.trim()
+                                ? s.id
+                                : `sec-${idx + 1}`,
+                            title:
+                              typeof s.title === "string"
+                                ? s.title
+                                : `Section ${idx + 1}`,
+                            focus: typeof s.focus === "string" ? s.focus : "",
+                            status,
+                          };
+                        });
+                      const rawDepth = Number(args.depthLevel);
+                      const depthLevel: ExplanationDepth =
+                        rawDepth === 1 ||
+                        rawDepth === 2 ||
+                        rawDepth === 3 ||
+                        rawDepth === 4 ||
+                        rawDepth === 5
+                          ? rawDepth
+                          : currentDepthLevel;
+                      const validFormats = new Set<InteractionFormat>([
+                        "auto",
+                        "concise",
+                        "detailed",
+                        "lesson",
+                        "debate",
+                        "report",
+                        "discussion",
+                        "step_by_step",
+                        "research",
+                      ]);
+                      const format: InteractionFormat =
+                        typeof args.format === "string" &&
+                        validFormats.has(args.format as InteractionFormat)
+                          ? (args.format as InteractionFormat)
+                          : currentResponseFormat;
+                      const plan: LongFormPlan = {
+                        topic:
+                          typeof args.topic === "string"
+                            ? args.topic
+                            : "Discussion",
+                        domain:
+                          typeof args.domain === "string"
+                            ? args.domain
+                            : "General",
+                        requestedDurationMinutes:
+                          typeof args.requestedDurationMinutes === "number" &&
+                          Number.isFinite(args.requestedDurationMinutes)
+                            ? args.requestedDurationMinutes
+                            : null,
+                        depthLevel,
+                        format,
+                        uninterruptedNarration: Boolean(
+                          args.uninterruptedNarration
+                        ),
+                        sections,
+                        topicsDiscussed: toStrArr(args.topicsDiscussed),
+                        userQuestions: toStrArr(args.userQuestions),
+                        remainingNotes:
+                          typeof args.remainingNotes === "string"
+                            ? args.remainingNotes
+                            : "",
+                        updatedAt: Date.now(),
+                      };
+                      sendJson(clientWs, {
+                        type: "longFormPlan",
+                        payload: plan,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: {
+                          ok: true,
+                          trackedSections: sections.length,
+                        },
+                      });
+                    } else if (call.name === "update_conversation_memory") {
+                      const toStrArr = (v: unknown): string[] =>
+                        Array.isArray(v)
+                          ? v.filter((x): x is string => typeof x === "string")
+                          : [];
+                      const memory: ConversationContextMemory = {
+                        mainObjective:
+                          typeof args.mainObjective === "string"
+                            ? args.mainObjective
+                            : "",
+                        currentSubject:
+                          typeof args.currentSubject === "string"
+                            ? args.currentSubject
+                            : "",
+                        providedInfo: toStrArr(args.providedInfo),
+                        answeredQuestions: toStrArr(args.answeredQuestions),
+                        unresolvedQuestions: toStrArr(args.unresolvedQuestions),
+                        agreedNextSteps: toStrArr(args.agreedNextSteps),
+                        preferredLanguage: currentLanguage,
+                        depthLevel: currentDepthLevel,
+                        format: currentResponseFormat,
+                        updatedAt: Date.now(),
+                      };
+                      sendJson(clientWs, {
+                        type: "conversationMemory",
+                        payload: memory,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: { ok: true, memoryUpdated: true },
+                      });
                     } else if (call.name === "search_web_grounded") {
                       const query =
                         typeof args.query === "string" ? args.query.trim() : "";
@@ -1403,13 +1648,20 @@ async function startServer() {
 
     const handleClientMessage = (msg: ClientLiveMessage) => {
       if (msg.type === "init") {
+        const rawDepth = Number(msg.depthLevel);
+        const initDepth: ExplanationDepth =
+          rawDepth === 1 || rawDepth === 2 || rawDepth === 3 || rawDepth === 4 || rawDepth === 5
+            ? rawDepth
+            : 2;
         void connectGeminiLive(
           msg.mode,
           msg.language,
           msg.mission ?? "live",
           msg.voiceName ?? "Orus",
           msg.proactivity ?? "helpful",
-          Boolean(msg.simpleLanguage)
+          Boolean(msg.simpleLanguage),
+          initDepth,
+          msg.responseFormat ?? "auto"
         );
         return;
       }
@@ -1443,25 +1695,42 @@ async function startServer() {
             typeof msg.simpleLanguage === "boolean"
               ? msg.simpleLanguage
               : currentSimpleLanguage;
+          const rawNextDepth = Number(msg.depthLevel);
+          const nextDepth: ExplanationDepth =
+            rawNextDepth === 1 ||
+            rawNextDepth === 2 ||
+            rawNextDepth === 3 ||
+            rawNextDepth === 4 ||
+            rawNextDepth === 5
+              ? rawNextDepth
+              : currentDepthLevel;
+          const nextFormat: InteractionFormat =
+            msg.responseFormat ?? currentResponseFormat;
           if (
             msg.mode !== currentMode ||
             msg.language !== currentLanguage ||
             nextMission !== currentMission ||
             nextProactivity !== currentProactivity ||
-            nextSimple !== currentSimpleLanguage
+            nextSimple !== currentSimpleLanguage ||
+            nextDepth !== currentDepthLevel ||
+            nextFormat !== currentResponseFormat
           ) {
             currentMode = msg.mode;
             currentLanguage = msg.language;
             currentMission = nextMission;
             currentProactivity = nextProactivity;
             currentSimpleLanguage = nextSimple;
+            currentDepthLevel = nextDepth;
+            currentResponseFormat = nextFormat;
             session.sendContextUpdate({
               systemInstruction: buildSystemInstruction(
                 currentMode,
                 currentLanguage,
                 currentMission,
                 currentProactivity,
-                currentSimpleLanguage
+                currentSimpleLanguage,
+                currentDepthLevel,
+                currentResponseFormat
               ),
             });
           }

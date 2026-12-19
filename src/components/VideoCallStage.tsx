@@ -41,10 +41,12 @@ import type {
   AnalysisKind,
   BlackboardLesson,
   BlackboardQuiz,
+  ConversationContextMemory,
   CopilotState,
   DocumentAnalysisResult,
   GeminiVoiceName,
   LanguageCode,
+  LongFormPlan,
   MissionId,
   PresenterStatus,
   ResearchResult,
@@ -59,6 +61,7 @@ import {
 import { AgentResearchPanel } from "./AgentResearchPanel";
 import { ClassroomBlackboardPanel } from "./ClassroomBlackboardPanel";
 import { DocumentAnalysisPanel } from "./DocumentAnalysisPanel";
+import { LongFormPlanPanel } from "./LongFormPlanPanel";
 
 const PRESENTER_PORTRAIT_URL =
   "/assets/aistudio/image_7ea7fa5a.png";
@@ -94,6 +97,9 @@ interface VideoCallStageProps {
     query: string,
     focus: "general" | "jobs" | "scholarships" | "business" | "services"
   ) => void;
+  longFormPlan?: LongFormPlan | null;
+  conversationMemory?: ConversationContextMemory | null;
+  callStartedAt?: number | null;
   isCallActive: boolean;
   status: PresenterStatus;
   isMicActive: boolean;
@@ -228,6 +234,9 @@ export function VideoCallStage({
   researchResult = null,
   agentOutcome = null,
   onRunResearch,
+  longFormPlan = null,
+  conversationMemory = null,
+  callStartedAt = null,
   isCallActive,
   status,
   isMicActive,
@@ -632,6 +641,21 @@ export function VideoCallStage({
 
         {activeTab === "steps" && (
           <div className="space-y-4">
+            <LongFormPlanPanel
+              plan={longFormPlan}
+              memory={conversationMemory}
+              callStartedAt={callStartedAt}
+              currentDepth={accessibilityPrefs.depthLevel}
+              currentFormat={accessibilityPrefs.responseFormat}
+              onResumeNextSection={(prompt) => {
+                onSendText(prompt, true);
+                setActiveTab("notes");
+              }}
+              onStartExampleDiscussion={(prompt) => {
+                onSendText(prompt, true);
+                setActiveTab("notes");
+              }}
+            />
             {!copilotState ? (
               <div className="p-5 rounded-2xl border border-dashed border-slate-300 bg-slate-50 text-center space-y-2.5">
                 <Monitor className="w-6 h-6 text-teal-700 mx-auto" aria-hidden="true" />

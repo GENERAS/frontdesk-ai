@@ -36,10 +36,12 @@ import type {
   AppMode,
   BlackboardLesson,
   BlackboardQuiz,
+  ConversationContextMemory,
   CopilotState,
   DocumentAnalysisResult,
   GeminiVoiceName,
   LanguageCode,
+  LongFormPlan,
   MissionId,
   ResearchResult,
   SavedTaskRecord,
@@ -139,6 +141,10 @@ export default function App() {
   const [agentOutcome, setAgentOutcome] = useState<AgentTaskOutcome | null>(
     null
   );
+  const [longFormPlan, setLongFormPlan] = useState<LongFormPlan | null>(null);
+  const [conversationMemory, setConversationMemory] =
+    useState<ConversationContextMemory | null>(null);
+  const [callStartedAt, setCallStartedAt] = useState<number | null>(null);
 
   const [isCallActive, setIsCallActive] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
@@ -265,12 +271,25 @@ export default function App() {
     setAgentOutcome(outcome);
   }, []);
 
+  const handleLongFormPlan = useCallback((plan: LongFormPlan) => {
+    setLongFormPlan(plan);
+  }, []);
+
+  const handleConversationMemory = useCallback(
+    (memory: ConversationContextMemory) => {
+      setConversationMemory(memory);
+    },
+    []
+  );
+
   const live = useLiveSession({
     mode,
     mission,
     language,
     proactivity: accessibilityPrefs.proactivity,
     simpleLanguage: accessibilityPrefs.simpleLanguage,
+    depthLevel: accessibilityPrefs.depthLevel,
+    responseFormat: accessibilityPrefs.responseFormat,
     dataSaver,
     apiSettings,
     isSimliActive: simli.isSimliActive,
@@ -282,6 +301,8 @@ export default function App() {
     onBlackboardQuiz: handleBlackboardQuiz,
     onResearchResult: handleResearchResult,
     onAgentOutcome: handleAgentOutcome,
+    onLongFormPlan: handleLongFormPlan,
+    onConversationMemory: handleConversationMemory,
   });
 
   // Keep PiP <video> srcObject synchronized with active feed
@@ -414,6 +435,7 @@ export default function App() {
 
   const handleStartCall = useCallback(async () => {
     setIsCallActive(true);
+    setCallStartedAt(Date.now());
     isCallActiveRef.current = true;
     hasGreetedThisCallRef.current = false;
     lowLightNoticedRef.current = false;
@@ -509,6 +531,7 @@ export default function App() {
 
   const handleEndCall = useCallback(() => {
     setIsCallActive(false);
+    setCallStartedAt(null);
     isCallActiveRef.current = false;
     hasGreetedThisCallRef.current = false;
     setActiveFeed("off");
@@ -671,6 +694,7 @@ export default function App() {
 
       if (!isCallActiveRef.current) {
         setIsCallActive(true);
+        setCallStartedAt(Date.now());
         isCallActiveRef.current = true;
       }
 
@@ -753,6 +777,7 @@ export default function App() {
         setActiveFeed("screenshot");
         if (!isCallActiveRef.current) {
           setIsCallActive(true);
+          setCallStartedAt(Date.now());
           isCallActiveRef.current = true;
         }
         await live.ensureSession();
@@ -964,6 +989,7 @@ export default function App() {
       setBlackboardQuiz(null);
       if (!isCallActiveRef.current) {
         setIsCallActive(true);
+        setCallStartedAt(Date.now());
         isCallActiveRef.current = true;
       }
       hasGreetedThisCallRef.current = true;
@@ -1108,6 +1134,8 @@ export default function App() {
     setLanguage("rw");
     setDocumentResult(null);
     setDocumentError(null);
+    setLongFormPlan(null);
+    setConversationMemory(null);
     setApiSettings((prev) => ({
       ...prev,
       simliFaceId: DEFAULT_MALE_FACE_ID,
@@ -1203,6 +1231,9 @@ export default function App() {
         researchError={researchError}
         researchResult={researchResult}
         agentOutcome={agentOutcome}
+        longFormPlan={longFormPlan}
+        conversationMemory={conversationMemory}
+        callStartedAt={callStartedAt}
         onRunResearch={(q, focus) => void handleRunResearch(q, focus)}
         isCallActive={isCallActive}
         status={live.status}

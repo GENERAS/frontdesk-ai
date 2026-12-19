@@ -1,6 +1,11 @@
 import { useEffect } from "react";
 import { ShieldCheck, Trash2, Volume2, X } from "lucide-react";
-import type { AccessibilityPrefs, ProactivityLevel } from "../types";
+import type {
+  AccessibilityPrefs,
+  ExplanationDepth,
+  InteractionFormat,
+  ProactivityLevel,
+} from "../types";
 
 interface AccessibilityDrawerProps {
   isOpen: boolean;
@@ -21,8 +26,35 @@ const PROACTIVITY_OPTIONS: {
   { id: "guided", label: "Guided", desc: "Step-by-step coaching" },
 ];
 
+const DEPTH_OPTIONS: {
+  id: ExplanationDepth;
+  label: string;
+  desc: string;
+}[] = [
+  { id: 1, label: "L1 Simple", desc: "Everyday clarity" },
+  { id: 2, label: "L2 Practical", desc: "Actionable steps" },
+  { id: 3, label: "L3 Detailed", desc: "Thorough learning" },
+  { id: 4, label: "L4 Pro", desc: "Work & business" },
+  { id: 5, label: "L5 Expert", desc: "Deep analysis" },
+];
+
+const FORMAT_OPTIONS: { id: InteractionFormat; label: string }[] = [
+  { id: "auto", label: "Auto" },
+  { id: "concise", label: "Short" },
+  { id: "detailed", label: "Detailed" },
+  { id: "lesson", label: "Lesson" },
+  { id: "discussion", label: "Discussion" },
+  { id: "debate", label: "Debate" },
+  { id: "report", label: "Report" },
+  { id: "step_by_step", label: "Step-by-step" },
+  { id: "research", label: "Research" },
+];
+
 const TOGGLE_ITEMS: {
-  key: Exclude<keyof AccessibilityPrefs, "proactivity">;
+  key: Exclude<
+    keyof AccessibilityPrefs,
+    "proactivity" | "depthLevel" | "responseFormat"
+  >;
   label: string;
   desc: string;
 }[] = [
@@ -155,6 +187,76 @@ export function AccessibilityDrawer({
                     >
                       {opt.desc}
                     </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Explanation Depth (Levels 1-5) */}
+          <section className="space-y-2.5">
+            <div>
+              <h3 className="font-display text-sm font-bold text-slate-900">
+                Explanation Depth
+              </h3>
+              <p className="text-[11px] text-slate-600 mt-0.5">
+                Adjust detail anytime — FrontDesk never assumes your level.
+              </p>
+            </div>
+            <div className="grid grid-cols-5 gap-1.5">
+              {DEPTH_OPTIONS.map((opt) => {
+                const selected = prefs.depthLevel === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() => onChange({ ...prefs, depthLevel: opt.id })}
+                    className={`min-h-[52px] px-1 py-1.5 rounded-xl border text-center transition-colors ${
+                      selected
+                        ? "bg-teal-700 border-teal-700 text-white"
+                        : "bg-white border-slate-200 text-slate-800 hover:border-teal-500"
+                    }`}
+                  >
+                    <span className="block text-[10px] font-bold leading-tight">
+                      {opt.label}
+                    </span>
+                    <span
+                      className={`block text-[9px] leading-tight mt-0.5 ${
+                        selected ? "text-teal-100" : "text-slate-500"
+                      }`}
+                    >
+                      {opt.desc}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </section>
+
+          {/* Preferred Response Format */}
+          <section className="space-y-2.5">
+            <h3 className="font-display text-sm font-bold text-slate-900">
+              Preferred Format
+            </h3>
+            <div className="flex flex-wrap gap-1.5">
+              {FORMAT_OPTIONS.map((opt) => {
+                const selected = prefs.responseFormat === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    aria-pressed={selected}
+                    onClick={() =>
+                      onChange({ ...prefs, responseFormat: opt.id })
+                    }
+                    className={`min-h-[36px] px-3 rounded-lg border text-xs font-semibold transition-colors ${
+                      selected
+                        ? "bg-teal-700 border-teal-700 text-white"
+                        : "bg-white border-slate-200 text-slate-700 hover:border-teal-500"
+                    }`}
+                  >
+                    {opt.label}
                   </button>
                 );
               })}

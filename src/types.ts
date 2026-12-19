@@ -14,6 +14,19 @@ export type LanguageCode = "rw" | "en" | "fr";
 
 export type ProactivityLevel = "quiet" | "helpful" | "guided";
 
+export type ExplanationDepth = 1 | 2 | 3 | 4 | 5;
+
+export type InteractionFormat =
+  | "auto"
+  | "concise"
+  | "detailed"
+  | "lesson"
+  | "debate"
+  | "report"
+  | "discussion"
+  | "step_by_step"
+  | "research";
+
 export type PresenterStatus =
   | "ready"
   | "connecting"
@@ -53,6 +66,8 @@ export interface AccessibilityPrefs {
   slowSpeech: boolean;
   cameraDescriptions: boolean;
   proactivity: ProactivityLevel;
+  depthLevel: ExplanationDepth;
+  responseFormat: InteractionFormat;
 }
 
 export interface ApiSettingsConfig {
@@ -239,6 +254,40 @@ export interface AgentTaskOutcome {
   updatedAt: number;
 }
 
+export interface DiscussionSection {
+  id: string;
+  title: string;
+  focus: string;
+  status: "pending" | "active" | "completed";
+}
+
+export interface LongFormPlan {
+  topic: string;
+  domain: string;
+  requestedDurationMinutes: number | null;
+  depthLevel: ExplanationDepth;
+  format: InteractionFormat;
+  uninterruptedNarration: boolean;
+  sections: DiscussionSection[];
+  topicsDiscussed: string[];
+  userQuestions: string[];
+  remainingNotes: string;
+  updatedAt: number;
+}
+
+export interface ConversationContextMemory {
+  mainObjective: string;
+  currentSubject: string;
+  providedInfo: string[];
+  answeredQuestions: string[];
+  unresolvedQuestions: string[];
+  agreedNextSteps: string[];
+  preferredLanguage: LanguageCode;
+  depthLevel: ExplanationDepth;
+  format: InteractionFormat;
+  updatedAt: number;
+}
+
 export type ServerLiveMessage =
   | { type: "ready" }
   | { type: "status"; status: PresenterStatus }
@@ -252,6 +301,8 @@ export type ServerLiveMessage =
   | { type: "blackboardQuiz"; payload: BlackboardQuiz }
   | { type: "researchResult"; payload: ResearchResult }
   | { type: "agentOutcome"; payload: AgentTaskOutcome }
+  | { type: "longFormPlan"; payload: LongFormPlan }
+  | { type: "conversationMemory"; payload: ConversationContextMemory }
   | { type: "error"; message: string };
 
 export type ClientLiveMessage =
@@ -263,6 +314,8 @@ export type ClientLiveMessage =
       voiceName?: GeminiVoiceName;
       proactivity?: ProactivityLevel;
       simpleLanguage?: boolean;
+      depthLevel?: ExplanationDepth;
+      responseFormat?: InteractionFormat;
     }
   | { type: "audio"; data: string }
   | { type: "video"; data: string }
@@ -274,4 +327,6 @@ export type ClientLiveMessage =
       mission?: MissionId;
       proactivity?: ProactivityLevel;
       simpleLanguage?: boolean;
+      depthLevel?: ExplanationDepth;
+      responseFormat?: InteractionFormat;
     };

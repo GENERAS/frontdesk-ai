@@ -6,8 +6,12 @@ import type {
   BlackboardLesson,
   BlackboardQuiz,
   ClientLiveMessage,
+  ConversationContextMemory,
   CopilotState,
+  ExplanationDepth,
+  InteractionFormat,
   LanguageCode,
+  LongFormPlan,
   MissionId,
   PresenterStatus,
   ProactivityLevel,
@@ -36,6 +40,8 @@ interface UseLiveSessionOptions {
   language: LanguageCode;
   proactivity: ProactivityLevel;
   simpleLanguage: boolean;
+  depthLevel: ExplanationDepth;
+  responseFormat: InteractionFormat;
   dataSaver: boolean;
   apiSettings: ApiSettingsConfig;
   isSimliActive: boolean;
@@ -47,6 +53,8 @@ interface UseLiveSessionOptions {
   onBlackboardQuiz: (quiz: BlackboardQuiz) => void;
   onResearchResult?: (result: ResearchResult) => void;
   onAgentOutcome?: (outcome: AgentTaskOutcome) => void;
+  onLongFormPlan?: (plan: LongFormPlan) => void;
+  onConversationMemory?: (memory: ConversationContextMemory) => void;
 }
 
 interface DecodedTtsAudio {
@@ -60,6 +68,8 @@ export function useLiveSession({
   language,
   proactivity,
   simpleLanguage,
+  depthLevel,
+  responseFormat,
   dataSaver,
   apiSettings,
   isSimliActive,
@@ -71,6 +81,8 @@ export function useLiveSession({
   onBlackboardQuiz,
   onResearchResult,
   onAgentOutcome,
+  onLongFormPlan,
+  onConversationMemory,
 }: UseLiveSessionOptions) {
   const [isConnected, setIsConnected] = useState(false);
   const [isMicActive, setIsMicActive] = useState(false);
@@ -99,6 +111,8 @@ export function useLiveSession({
   const languageRef = useRef(language);
   const proactivityRef = useRef(proactivity);
   const simpleLanguageRef = useRef(simpleLanguage);
+  const depthLevelRef = useRef(depthLevel);
+  const responseFormatRef = useRef(responseFormat);
   const dataSaverRef = useRef(dataSaver);
   const isSimliActiveRef = useRef(isSimliActive);
   const ijwiKeyRef = useRef(apiSettings.ijwiLabApiKeyOverride);
@@ -134,6 +148,8 @@ export function useLiveSession({
     onBlackboardQuiz,
     onResearchResult,
     onAgentOutcome,
+    onLongFormPlan,
+    onConversationMemory,
   });
 
   useEffect(() => {
@@ -148,6 +164,8 @@ export function useLiveSession({
     languageRef.current = language;
     proactivityRef.current = proactivity;
     simpleLanguageRef.current = simpleLanguage;
+    depthLevelRef.current = depthLevel;
+    responseFormatRef.current = responseFormat;
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
     ijwiKeyRef.current = apiSettings.ijwiLabApiKeyOverride;
@@ -172,6 +190,8 @@ export function useLiveSession({
         mission,
         proactivity,
         simpleLanguage,
+        depthLevel,
+        responseFormat,
       };
       wsRef.current.send(JSON.stringify(msg));
     }
@@ -191,6 +211,8 @@ export function useLiveSession({
     language,
     proactivity,
     simpleLanguage,
+    depthLevel,
+    responseFormat,
     dataSaver,
     isSimliActive,
     apiSettings.ijwiLabApiKeyOverride,
@@ -207,6 +229,8 @@ export function useLiveSession({
       onBlackboardQuiz,
       onResearchResult,
       onAgentOutcome,
+      onLongFormPlan,
+      onConversationMemory,
     };
   }, [
     onStartSimli,
@@ -217,6 +241,8 @@ export function useLiveSession({
     onBlackboardQuiz,
     onResearchResult,
     onAgentOutcome,
+    onLongFormPlan,
+    onConversationMemory,
   ]);
 
   useEffect(() => {
@@ -781,6 +807,8 @@ export function useLiveSession({
           voiceName: voiceNameRef.current,
           proactivity: proactivityRef.current,
           simpleLanguage: simpleLanguageRef.current,
+          depthLevel: depthLevelRef.current,
+          responseFormat: responseFormatRef.current,
         };
         ws.send(JSON.stringify(initMsg));
         setIsConnected(true);
@@ -861,6 +889,12 @@ export function useLiveSession({
               break;
             case "agentOutcome":
               callbacksRef.current.onAgentOutcome?.(msg.payload);
+              break;
+            case "longFormPlan":
+              callbacksRef.current.onLongFormPlan?.(msg.payload);
+              break;
+            case "conversationMemory":
+              callbacksRef.current.onConversationMemory?.(msg.payload);
               break;
             case "error":
               setErrorMessage(msg.message);
