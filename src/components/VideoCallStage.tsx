@@ -6,6 +6,7 @@ import {
   BookmarkPlus,
   BookOpen,
   Briefcase,
+  Building2,
   Camera,
   CheckCircle2,
   ChevronUp,
@@ -90,6 +91,7 @@ interface VideoCallStageProps {
   onToggleDataSaver: () => void;
   onOpenSettings: () => void;
   onOpenAccessibility: () => void;
+  onOpenCompanyHub?: () => void;
   accessibilityPrefs: AccessibilityPrefs;
   savedTasks: SavedTaskRecord[];
   onSaveCurrentTask: () => void;
@@ -171,6 +173,8 @@ interface VideoCallStageProps {
   onResumeAudio?: () => void;
   hasInteracted?: boolean;
   showDownloadOptions?: boolean;
+  recordUserFace?: boolean;
+  onToggleRecordUserFace?: () => void;
 }
 
 const LANGUAGES: { code: LanguageCode; short: string; label: string }[] = [
@@ -241,6 +245,7 @@ export function VideoCallStage({
   onToggleDataSaver,
   onOpenSettings,
   onOpenAccessibility,
+  onOpenCompanyHub,
   accessibilityPrefs,
   savedTasks,
   onSaveCurrentTask,
@@ -319,6 +324,8 @@ export function VideoCallStage({
   onResumeAudio,
   hasInteracted = false,
   showDownloadOptions = false,
+  recordUserFace = false,
+  onToggleRecordUserFace,
 }: VideoCallStageProps) {
   const [textInput, setTextInput] = useState("");
   const [imageError, setImageError] = useState(false);
@@ -1016,22 +1023,25 @@ export function VideoCallStage({
               {activePresenterName}
             </p>
             <p className="mt-1 text-xs font-medium text-slate-300">
-              {effectiveSpeaking
-                ? "Speaking live"
-                : isMicActive
-                  ? "Listening live"
-                  : isRecording
-                    ? "Recording paused audio"
-                    : "FrontDesk AI"}
+              {simliState === "connecting"
+                ? "Connecting live human presenter..."
+                : effectiveSpeaking
+                  ? "Speaking live"
+                  : isMicActive
+                    ? "Listening live"
+                    : isRecording
+                      ? "Recording audio & AI stage"
+                      : "FrontDesk AI"}
             </p>
           </div>
         ) : null}
 
-        {/* Simli Trinity-2 Live WebRTC Video & Audio (NEVER display:none so frames decode immediately) */}
+        {/* Simli Trinity-2 Live WebRTC Video & Audio (muted video guarantees autoplay; audio plays on simliAudioRef) */}
         <video
           ref={simliVideoRef}
           autoPlay
           playsInline
+          muted
           className={`absolute inset-0 w-full h-full object-cover object-[50%_18%] transition-opacity duration-300 ${
             showSimliVideo ? "opacity-100" : "opacity-0 pointer-events-none"
           } ${isNodding ? "presenter-nod" : ""}`}
@@ -1100,6 +1110,18 @@ export function VideoCallStage({
               >
                 <ExternalLink className="w-4 h-4" aria-hidden="true" />
               </a>
+            )}
+
+            {onOpenCompanyHub && (
+              <button
+                type="button"
+                onClick={onOpenCompanyHub}
+                aria-label="FrontDesk Technology company info, project enquiry, and support"
+                title="Company Info, Enquiry & Support"
+                className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+              >
+                <Building2 className="w-4 h-4" aria-hidden="true" />
+              </button>
             )}
 
             <button
@@ -1276,6 +1298,22 @@ export function VideoCallStage({
 
         {/* Signature Frosted Light Glass Bottom Dock (Matching Reference Mockup) */}
         <div className="relative z-20 safe-bottom px-3.5 sm:px-5 pt-2 flex flex-col items-center gap-2">
+          {/* Transparent recording privacy control (shown whenever recording is active) */}
+          {isRecording && onToggleRecordUserFace && (
+            <button
+              type="button"
+              onClick={onToggleRecordUserFace}
+              aria-pressed={recordUserFace}
+              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 hover:bg-black/80 text-white text-[11px] font-semibold backdrop-blur-sm transition-colors"
+            >
+              {recordUserFace ? (
+                <span>Recording: AI + My face · Tap to hide face</span>
+              ) : (
+                <span>Recording: AI only (Your face hidden)</span>
+              )}
+            </button>
+          )}
+
           {/* Autoplay audio unlock pill (browsers sometimes mute initial auto-started audio until first tap) */}
           {isCallActive && isAudioSuspended && onResumeAudio && (
             <button

@@ -9,6 +9,7 @@ export interface UseConversationRecorderOptions {
   activeFeed: "webcam" | "screen" | "screenshot" | "off";
   cameraFacing: "user" | "environment";
   privacyBlur: boolean;
+  includeUserVideo?: boolean;
   isSpeaking: boolean;
   isMicActive: boolean;
   getMicStream: () => MediaStream | null;
@@ -280,6 +281,7 @@ export function useConversationRecorder({
   activeFeed,
   cameraFacing,
   privacyBlur,
+  includeUserVideo = false,
   isSpeaking,
   isMicActive,
   getMicStream,
@@ -306,6 +308,7 @@ export function useConversationRecorder({
     activeFeed,
     cameraFacing,
     privacyBlur,
+    includeUserVideo,
     isSpeaking,
     isMicActive,
     latestTranscripts,
@@ -318,6 +321,7 @@ export function useConversationRecorder({
       activeFeed,
       cameraFacing,
       privacyBlur,
+      includeUserVideo,
       isSpeaking,
       isMicActive,
       latestTranscripts,
@@ -328,6 +332,7 @@ export function useConversationRecorder({
     activeFeed,
     cameraFacing,
     privacyBlur,
+    includeUserVideo,
     isSpeaking,
     isMicActive,
     latestTranscripts,
@@ -450,13 +455,13 @@ export function useConversationRecorder({
       ctx.fillText(`FrontDesk AI · ${s.presenterName}`, 68, 49);
       ctx.restore();
 
-      // Top-right user PiP (webcam or screen share)
+      // Top-right user PiP (only include webcam face if user opted in; screen share still respects privacyBlur)
       const pipVideo = pipVideoRef.current;
-      if (
-        (s.activeFeed === "webcam" || s.activeFeed === "screen") &&
+      const canShowPip =
+        (s.activeFeed === "screen" || (s.activeFeed === "webcam" && s.includeUserVideo)) &&
         pipVideo &&
-        pipVideo.videoWidth > 0
-      ) {
+        pipVideo.videoWidth > 0;
+      if (canShowPip) {
         const pipW = 280;
         const pipH = Math.round(pipW * (9 / 16));
         const pipX = CANVAS_WIDTH - pipW - 28;

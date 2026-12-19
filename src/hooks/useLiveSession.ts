@@ -15,8 +15,10 @@ import type {
   MissionId,
   PresenterStatus,
   ProactivityLevel,
+  ProjectEnquiryRecord,
   ResearchResult,
   ServerLiveMessage,
+  SupportTicketRecord,
   TranscriptEntry,
   VoiceRouteMode,
 } from "../types";
@@ -55,6 +57,8 @@ interface UseLiveSessionOptions {
   onAgentOutcome?: (outcome: AgentTaskOutcome) => void;
   onLongFormPlan?: (plan: LongFormPlan) => void;
   onConversationMemory?: (memory: ConversationContextMemory) => void;
+  onProjectEnquiry?: (enquiry: ProjectEnquiryRecord) => void;
+  onSupportTicket?: (ticket: SupportTicketRecord) => void;
 }
 
 interface DecodedTtsAudio {
@@ -83,6 +87,8 @@ export function useLiveSession({
   onAgentOutcome,
   onLongFormPlan,
   onConversationMemory,
+  onProjectEnquiry,
+  onSupportTicket,
 }: UseLiveSessionOptions) {
   const [isConnected, setIsConnected] = useState(false);
   const [isMicActive, setIsMicActive] = useState(false);
@@ -151,6 +157,8 @@ export function useLiveSession({
     onAgentOutcome,
     onLongFormPlan,
     onConversationMemory,
+    onProjectEnquiry,
+    onSupportTicket,
   });
 
   useEffect(() => {
@@ -232,6 +240,8 @@ export function useLiveSession({
       onAgentOutcome,
       onLongFormPlan,
       onConversationMemory,
+      onProjectEnquiry,
+      onSupportTicket,
     };
   }, [
     onStartSimli,
@@ -244,6 +254,8 @@ export function useLiveSession({
     onAgentOutcome,
     onLongFormPlan,
     onConversationMemory,
+    onProjectEnquiry,
+    onSupportTicket,
   ]);
 
   useEffect(() => {
@@ -902,6 +914,12 @@ export function useLiveSession({
               break;
             case "conversationMemory":
               callbacksRef.current.onConversationMemory?.(msg.payload);
+              break;
+            case "projectEnquiry":
+              callbacksRef.current.onProjectEnquiry?.(msg.payload);
+              break;
+            case "supportTicket":
+              callbacksRef.current.onSupportTicket?.(msg.payload);
               break;
             case "error":
               setErrorMessage(msg.message);

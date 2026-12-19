@@ -32,15 +32,24 @@ import type {
   InvoiceLineItem,
   LanguageCode,
   LongFormPlan,
+  CompanyKnowledgeBase,
+  KnowledgeApprovalStatus,
+  KnowledgeVisibility,
   MissionId,
   ProactivityLevel,
+  ProjectEnquiryRecord,
   ResearchResult,
   ResearchSource,
   ServerConfigStatus,
   ServerLiveMessage,
+  SupportTicketRecord,
   VerificationStatus,
 } from "./src/types.ts";
 import { verifyInvoiceArithmetic } from "./src/services/invoiceVerifier.ts";
+import {
+  INITIAL_FRONTDESK_KB,
+  buildKnowledgePromptSection,
+} from "./src/data/frontdeskKnowledge.ts";
 import {
   routeUserIntent,
   safeCalculate,
@@ -359,6 +368,116 @@ const updateConversationMemoryTool: FunctionDeclaration = {
   },
 };
 
+const createProjectEnquiryTool: FunctionDeclaration = {
+  name: "create_project_enquiry",
+  description:
+    "Creates a real FrontDesk Technology project enquiry record and returns a confirmed reference number. Call ONLY after gathering key project details and confirming the user wants to submit. Never fabricate submission.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      customerName: { type: Type.STRING },
+      organization: { type: Type.STRING },
+      preferredContact: { type: Type.STRING },
+      projectTitle: { type: Type.STRING },
+      problemStatement: { type: Type.STRING },
+      solutionType: { type: Type.STRING },
+      intendedUsers: { type: Type.STRING },
+      keyFeatures: { type: Type.STRING },
+      existingSystems: { type: Type.STRING },
+      budget: { type: Type.STRING },
+      desiredDate: { type: Type.STRING },
+      additionalNotes: { type: Type.STRING },
+    },
+    required: ["customerName", "preferredContact", "projectTitle", "problemStatement"],
+  },
+};
+
+const createSupportTicketTool: FunctionDeclaration = {
+  name: "create_support_ticket",
+  description:
+    "Creates a real FrontDesk Technology customer support ticket and returns a confirmed ticket reference number when a problem remains unresolved after safe troubleshooting.",
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      customerName: { type: Type.STRING },
+      contact: { type: Type.STRING },
+      productOrService: { type: Type.STRING },
+      category: { type: Type.STRING },
+      attemptedAction: { type: Type.STRING },
+      problemDescription: { type: Type.STRING },
+      startedWhen: { type: Type.STRING },
+      impact: { type: Type.STRING },
+      errorDetails: { type: Type.STRING },
+    },
+    required: ["productOrService", "problemDescription"],
+  },
+};
+
+// Live editable company knowledge base and session-persistent enquiry/ticket records
+const companyKb: CompanyKnowledgeBase = structuredClone(INITIAL_FRONTDESK_KB);
+const projectEnquiries: ProjectEnquiryRecord[] = [];
+const supportTickets: SupportTicketRecord[] = [];
+
+function generateReference(prefix: "FD-ENQ" | "FD-SUP"): string {
+  const d = new Date();
+  const ymd = `${d.getUTCFullYear()}${String(d.getUTCMonth() + 1).padStart(2, "0")}${String(d.getUTCDate()).padStart(2, "0")}`;
+  const rand = Math.floor(1000 + Math.random() * 9000);
+  return `${prefix}-${ymd}-${rand}`;
+}
+
+function bumpVersion(version: string): string {
+  const match = version.match(/^(\d+)\.(\d+)$/);
+  if (!match) return "1.1";
+  return `${match[1]}.${Number(match[2]) + 1}`;
+}
+
+function saveEnquiryRecord(raw: Record<string, unknown>): ProjectEnquiryRecord {
+  const s = (key: string, max = 500) =>
+    typeof raw[key] === "string" ? raw[key].trim().slice(0, max) : "";
+  const record: ProjectEnquiryRecord = {
+    reference: generateReference("FD-ENQ"),
+    customerName: s("customerName", 120) || "Guest",
+    organization: s("organization", 160),
+    preferredContact: s("preferredContact", 160),
+    projectTitle: s("projectTitle", 160) || "New project enquiry",
+    problemStatement: s("problemStatement", 1000),
+    solutionType: s("solutionType", 160),
+    intendedUsers: s("intendedUsers", 240),
+    keyFeatures: s("keyFeatures", 600),
+    existingSystems: s("existingSystems", 300),
+    budget: s("budget", 120),
+    desiredDate: s("desiredDate", 120),
+    additionalNotes: s("additionalNotes", 600),
+    status: "received",
+    createdAt: Date.now(),
+  };
+  projectEnquiries.unshift(record);
+  if (projectEnquiries.length > 100) projectEnquiries.length = 100;
+  return record;
+}
+
+function saveTicketRecord(raw: Record<string, unknown>): SupportTicketRecord {
+  const s = (key: string, max = 500) =>
+    typeof raw[key] === "string" ? raw[key].trim().slice(0, max) : "";
+  const record: SupportTicketRecord = {
+    reference: generateReference("FD-SUP"),
+    customerName: s("customerName", 120) || "Guest",
+    contact: s("contact", 160),
+    productOrService: s("productOrService", 160) || "General",
+    category: s("category", 120) || "General technical assistance",
+    attemptedAction: s("attemptedAction", 400),
+    problemDescription: s("problemDescription", 1000),
+    startedWhen: s("startedWhen", 160),
+    impact: s("impact", 240),
+    errorDetails: s("errorDetails", 600),
+    status: "open",
+    createdAt: Date.now(),
+  };
+  supportTickets.unshift(record);
+  if (supportTickets.length > 100) supportTickets.length = 100;
+  return record;
+}
+
 type ResearchFocus = "general" | "jobs" | "scholarships" | "business" | "services";
 
 function normalizeResearchFocus(raw: unknown): ResearchFocus {
@@ -553,11 +672,13 @@ function buildSystemInstruction(
       "ACTIVE MISSION: Interactive Classroom Blackboard. Teach like an energetic live tutor. Sync structured notes, formulas, diagrams, and quick check-in quizzes onto the Smart Blackboard via 'update_blackboard_lesson' and 'present_quiz_question'.",
   };
 
+  const kbSection = buildKnowledgePromptSection(companyKb);
+
   if (mode === "lecture" && mission === "live") {
-    return `${coreInstruction}\n\n${missionDirectives.teach}`;
+    return `${coreInstruction}\n\n${kbSection}\n\n${missionDirectives.teach}`;
   }
 
-  return `${coreInstruction}\n\n${missionDirectives[mission] ?? missionDirectives.live}`;
+  return `${coreInstruction}\n\n${kbSection}\n\n${missionDirectives[mission] ?? missionDirectives.live}`;
 }
 
 function sendJson(ws: WebSocket, msg: ServerLiveMessage) {
@@ -594,7 +715,7 @@ async function startServer() {
     if (origin) {
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
-      res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+      res.setHeader("Access-Control-Allow-Methods", "GET,POST,PATCH,OPTIONS");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type,Authorization");
     }
     if (req.method === "OPTIONS") {
@@ -945,6 +1066,96 @@ async function startServer() {
     res.json(route);
   });
 
+  app.get("/api/company/kb", (_req, res) => {
+    res.json(companyKb);
+  });
+
+  app.patch("/api/company/kb/:recordId", (req, res) => {
+    const { recordId } = req.params;
+    const record = companyKb.records.find((r) => r.id === recordId);
+    if (!record) {
+      res.status(404).json({ error: "Knowledge record not found." });
+      return;
+    }
+    const body = (req.body || {}) as {
+      approvalStatus?: unknown;
+      visibility?: unknown;
+      content?: unknown;
+    };
+    const validStatuses: KnowledgeApprovalStatus[] = [
+      "confirmed",
+      "proposed",
+      "development",
+      "confidential",
+    ];
+    if (
+      typeof body.approvalStatus === "string" &&
+      validStatuses.includes(body.approvalStatus as KnowledgeApprovalStatus)
+    ) {
+      record.approvalStatus = body.approvalStatus as KnowledgeApprovalStatus;
+    }
+    const validVis: KnowledgeVisibility[] = ["public", "internal"];
+    if (
+      typeof body.visibility === "string" &&
+      validVis.includes(body.visibility as KnowledgeVisibility)
+    ) {
+      record.visibility = body.visibility as KnowledgeVisibility;
+    }
+    if (typeof body.content === "string" && body.content.trim()) {
+      record.content = body.content.trim().slice(0, 2000);
+    }
+    record.version = bumpVersion(record.version);
+    record.lastUpdated = new Date().toISOString().slice(0, 10);
+    res.json({ ok: true, record, kb: companyKb });
+  });
+
+  app.get("/api/company/enquiries", (_req, res) => {
+    res.json({ enquiries: projectEnquiries });
+  });
+
+  app.post("/api/company/enquiries", (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const customerName =
+      typeof body.customerName === "string" ? body.customerName.trim() : "";
+    const preferredContact =
+      typeof body.preferredContact === "string" ? body.preferredContact.trim() : "";
+    const projectTitle =
+      typeof body.projectTitle === "string" ? body.projectTitle.trim() : "";
+    const problemStatement =
+      typeof body.problemStatement === "string" ? body.problemStatement.trim() : "";
+    if (!customerName || !preferredContact || !projectTitle || !problemStatement) {
+      res.status(400).json({
+        error:
+          "Name, preferred contact, project title, and problem description are required.",
+      });
+      return;
+    }
+    const record = saveEnquiryRecord(body);
+    res.status(201).json({ ok: true, enquiry: record });
+  });
+
+  app.get("/api/company/tickets", (_req, res) => {
+    res.json({ tickets: supportTickets });
+  });
+
+  app.post("/api/company/tickets", (req, res) => {
+    const body = (req.body || {}) as Record<string, unknown>;
+    const productOrService =
+      typeof body.productOrService === "string" ? body.productOrService.trim() : "";
+    const problemDescription =
+      typeof body.problemDescription === "string"
+        ? body.problemDescription.trim()
+        : "";
+    if (!productOrService || !problemDescription) {
+      res.status(400).json({
+        error: "Product/service and problem description are required.",
+      });
+      return;
+    }
+    const record = saveTicketRecord(body);
+    res.status(201).json({ ok: true, ticket: record });
+  });
+
   app.get("/api/config/status", (_req, res) => {
     const status: ServerConfigStatus = {
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY),
@@ -1277,6 +1488,8 @@ async function startServer() {
                   updateAgentOutcomeTool,
                   updateLongFormPlanTool,
                   updateConversationMemoryTool,
+                  createProjectEnquiryTool,
+                  createSupportTicketTool,
                 ],
               },
             ],
@@ -1549,6 +1762,38 @@ async function startServer() {
                         id: call.id,
                         name: call.name,
                         response: { ok: true, memoryUpdated: true },
+                      });
+                    } else if (call.name === "create_project_enquiry") {
+                      const enquiry = saveEnquiryRecord(args);
+                      sendJson(clientWs, {
+                        type: "projectEnquiry",
+                        payload: enquiry,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: {
+                          ok: true,
+                          submitted: true,
+                          reference: enquiry.reference,
+                          note: "Project enquiry recorded. Do not approve quotes or guarantee deadlines; inform the customer an authorized representative will follow up.",
+                        },
+                      });
+                    } else if (call.name === "create_support_ticket") {
+                      const ticket = saveTicketRecord(args);
+                      sendJson(clientWs, {
+                        type: "supportTicket",
+                        payload: ticket,
+                      });
+                      responses.push({
+                        id: call.id,
+                        name: call.name,
+                        response: {
+                          ok: true,
+                          submitted: true,
+                          reference: ticket.reference,
+                          note: "Support ticket recorded. Share the ticket reference clearly and distinguish reported issue vs verified diagnosis.",
+                        },
                       });
                     } else if (call.name === "search_web_grounded") {
                       const query =

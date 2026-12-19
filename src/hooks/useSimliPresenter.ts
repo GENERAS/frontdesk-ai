@@ -136,6 +136,8 @@ export function useSimliPresenter({
 
   const ensureMediaPlayback = useCallback(() => {
     if (videoRef.current) {
+      // Keep video muted so browsers always autoplay decoded human frames immediately; audio plays on audioRef
+      videoRef.current.muted = true;
       void videoRef.current.play().catch(() => undefined);
     }
     if (audioRef.current) {
@@ -260,63 +262,126 @@ export function useSimliPresenter({
             clientRef.current = null;
           }
 
-          const client = new SimliClient(
-            data.session_token,
-            videoRef.current,
-            audioRef.current,
-            data.iceServers ?? null,
-            LogLevel.ERROR,
-            "livekit"
-          );
+          const videoEl = videoRef.current;
+          const audioEl = audioRef.current;
+          videoEl.muted = true;
+          videoEl.playsInline = true;
 
-          client.on("start", () => {
-            if (clientRef.current !== client) return;
-            activeFaceIdRef.current = targetFaceId;
-            setStateSynced("connected");
-            setSimliNote(null);
-            ensureMediaPlayback();
-          });
+          // Safety net: promote to connected as soon as video element actually decodes frames
+          const onVideoReady = () => {
+            if (videoEl.videoWidth > 0 && clientRef.current) {
+              void videoEl.play().catch(() => undefined);
+              activeFaceIdRef.current = targetFaceId;
+              setStateSynced("connected");
+              setSimliNote(null);
+            }
+          };
+          videoEl.addEventListener("loadeddata", onVideoReady, { once: true });
+          videoEl.addEventListener("playing", onVideoReady, { once: true });
 
-          client.on("speaking", () => {
-            if (clientRef.current !== client) return;
-            setSimliSpeaking(true);
-            onSpeakingChangeRef.current?.(true);
-          });
-
-          client.on("silent", () => {
-            if (clientRef.current !== client) return;
-            setSimliSpeaking(false);
-            onSpeakingChangeRef.current?.(false);
-          });
-
-          client.on("stop", () => {
-            if (clientRef.current !== client) return;
-            activeRef.current = false;
-            setSimliSpeaking(false);
-            onSpeakingChangeRef.current?.(false);
-          });
-
-          client.on("error", (detail) => {
-            if (clientRef.current !== client) return;
-            setSimliNote(
-              detail || "Live video interrupted — tap Retry for live human."
+          const attachAndStart = async (
+            transportMode: "livekit" | "p2p",
+            token: string,
+            ice: RTCIceServer[] | null
+          ) => {
+            const client = new SimliClient(
+              token,
+              videoEl,
+              audioEl,
+              ice,
+              LogLevel.ERROR,
+              transportMode
             );
-            setStateSynced("fallback");
-            setSimliSpeaking(false);
-          });
 
-          client.on("startup_error", (detail) => {
-            if (clientRef.current !== client) return;
-            setSimliNote(
-              detail || "Live human couldn't connect — tap Retry."
-            );
-            setStateSynced("fallback");
-            setSimliSpeaking(false);
-          });
+            client.on("start", () => {
+              if (clientRef.current !== client) return;
+              activeFaceIdRef.current = targetFaceId;
+              setStateSynced("connected");
+              setSimliNote(null);
+              ensureMediaPlayback();
+            });
 
-          clientRef.current = client;
-          await client.start();
-          if (clientRef.current !== client) return false;
+            client.on("speaking", () => {
+              if (clientRef.current !== client) return;
+              setSimliSpeaking(true);
+              onSpeakingChangeRef.current?.(true);
+            });
+
+            client.on("silent", () => {
+              if (clientRef.current !== client) return;
+              setSimliSpeaking(false);
+              onSpeakingChangeRef.current?.(false);
+            });
+
+            client.on("stop", () => {
+              if (clientRef.current !== client) return;
+              activeRef.current = false;
+              setSimliSpeaking(false);
+              onSpeakingChangeRef.current?.(false);
+            });
+
+            client.on("error", (detail) => {
+              if (clientRef.current !== client) return;
+              console.warn("Simli error:", detail);
+              setSimliNote(
+                detail || "Live video interrupted — tap Retry for live human."
+              );
+              setStateSynced("fallback");
+              setSimliSpeaking(false);
+            });
+
+            client.on("startup_error", (detail) => {
+              if (clientRef.current !== client) return;
+              console.warn(`Simli ${transportMode} startup_error:`, detail);
+            });
+
+            clientRef.current = client;
+            await client.start();
+            return client;
+          };
+
+          let startedClient: SimliClient | null = null;
+          try {
+            try {
+              startedClient = await attachAndStart(
+                "livekit",
+                data.session_token,
+                data.iceServers ?? null
+              );
+            } catch (livekitErr) {
+              console.warn("Simli LiveKit failed, retrying with P2P TURN:", livekitErr);
+              const prevClient = clientRef.current as SimliClient | null;
+              if (prevClient) {
+                await prevClient.stop().catch(() => undefined);
+                clientRef.current = null;
+              }
+              const retryRes = await fetch(getApiUrl("/api/simli/token"), {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({
+                  faceId: targetFaceId,
+                  apiKeyOverride:
+                    currentSettings.simliApiKeyOverride.trim() || undefined,
+                  orientation,
+                }),
+              });
+              const retryData = (await retryRes.json()) as {
+                session_token?: string;
+                iceServers?: RTCIceServer[] | null;
+              };
+              const retryToken = retryData.session_token || data.session_token;
+              startedClient = await attachAndStart(
+                "p2p",
+                retryToken,
+                retryData.iceServers ?? data.iceServers ?? null
+              );
+            }
+          } finally {
+            videoEl.removeEventListener("loadeddata", onVideoReady);
+            videoEl.removeEventListener("playing", onVideoReady);
+          }
+
+          if (!startedClient || clientRef.current !== startedClient) return false;
           activeFaceIdRef.current = targetFaceId;
           setStateSynced("connected");
           ensureMediaPlayback();
@@ -326,6 +391,7 @@ export function useSimliPresenter({
             err instanceof Error
               ? err.message
               : "Live presenter unavailable — tap Retry.";
+          console.warn("Simli presenter failed to start:", msg);
           setSimliNote(msg);
           setStateSynced("fallback");
           return false;

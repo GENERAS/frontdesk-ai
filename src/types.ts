@@ -288,6 +288,80 @@ export interface ConversationContextMemory {
   updatedAt: number;
 }
 
+export type KnowledgeApprovalStatus =
+  | "confirmed"
+  | "proposed"
+  | "development"
+  | "confidential";
+
+export type KnowledgeVisibility = "public" | "internal";
+
+export interface KnowledgeRecord {
+  id: string;
+  category:
+    | "identity"
+    | "founder"
+    | "mission"
+    | "service"
+    | "product"
+    | "audience"
+    | "contact"
+    | "commercial"
+    | "policy"
+    | "intro";
+  title: string;
+  content: string;
+  owner: string;
+  approvalStatus: KnowledgeApprovalStatus;
+  dateCreated: string;
+  lastUpdated: string;
+  visibility: KnowledgeVisibility;
+  version: string;
+}
+
+export interface CompanyKnowledgeBase {
+  version: string;
+  status: string;
+  primaryMarket: string;
+  longTermMarket: string;
+  tagline: string;
+  officialIntro: string;
+  records: KnowledgeRecord[];
+}
+
+export interface ProjectEnquiryRecord {
+  reference: string;
+  customerName: string;
+  organization: string;
+  preferredContact: string;
+  projectTitle: string;
+  problemStatement: string;
+  solutionType: string;
+  intendedUsers: string;
+  keyFeatures: string;
+  existingSystems: string;
+  budget: string;
+  desiredDate: string;
+  additionalNotes: string;
+  status: "received" | "under_review" | "quoted";
+  createdAt: number;
+}
+
+export interface SupportTicketRecord {
+  reference: string;
+  customerName: string;
+  contact: string;
+  productOrService: string;
+  category: string;
+  attemptedAction: string;
+  problemDescription: string;
+  startedWhen: string;
+  impact: string;
+  errorDetails: string;
+  status: "open" | "investigating" | "resolved";
+  createdAt: number;
+}
+
 export type ServerLiveMessage =
   | { type: "ready" }
   | { type: "status"; status: PresenterStatus }
@@ -303,6 +377,8 @@ export type ServerLiveMessage =
   | { type: "agentOutcome"; payload: AgentTaskOutcome }
   | { type: "longFormPlan"; payload: LongFormPlan }
   | { type: "conversationMemory"; payload: ConversationContextMemory }
+  | { type: "projectEnquiry"; payload: ProjectEnquiryRecord }
+  | { type: "supportTicket"; payload: SupportTicketRecord }
   | { type: "error"; message: string };
 
 export type ClientLiveMessage =

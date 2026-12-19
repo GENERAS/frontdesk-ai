@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityDrawer } from "./components/AccessibilityDrawer";
 import { ApiSettingsDrawer } from "./components/ApiSettingsDrawer";
+import { CompanyHubDrawer } from "./components/CompanyHubDrawer";
 import { VideoCallStage, type ActivePipFeed } from "./components/VideoCallStage";
 import { useLiveSession } from "./hooks/useLiveSession";
 import { useConversationRecorder } from "./hooks/useConversationRecorder";
@@ -37,16 +38,20 @@ import type {
   AppMode,
   BlackboardLesson,
   BlackboardQuiz,
+  CompanyKnowledgeBase,
   ConversationContextMemory,
   CopilotState,
   DocumentAnalysisResult,
   GeminiVoiceName,
+  KnowledgeApprovalStatus,
   LanguageCode,
   LongFormPlan,
   MissionId,
+  ProjectEnquiryRecord,
   ResearchResult,
   SavedTaskRecord,
   ServerConfigStatus,
+  SupportTicketRecord,
 } from "./types";
 import {
   captureVideoFrameAsJpeg,
@@ -125,6 +130,14 @@ export default function App() {
   const [dataSaver, setDataSaver] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAccessibilityOpen, setIsAccessibilityOpen] = useState(false);
+  const [isCompanyHubOpen, setIsCompanyHubOpen] = useState(false);
+  const [companyKb, setCompanyKb] = useState<CompanyKnowledgeBase | null>(null);
+  const [projectEnquiries, setProjectEnquiries] = useState<
+    ProjectEnquiryRecord[]
+  >([]);
+  const [supportTickets, setSupportTickets] = useState<SupportTicketRecord[]>(
+    []
+  );
   const [accessibilityPrefs, setAccessibilityPrefs] =
     useState<AccessibilityPrefs>(() => loadAccessibilityPrefs());
   const [savedTasks, setSavedTasks] = useState<SavedTaskRecord[]>(() =>
@@ -180,13 +193,13 @@ export default function App() {
   const [blackboardQuiz, setBlackboardQuiz] =
     useState<BlackboardQuiz | null>(null);
   const [hasInteracted, setHasInteracted] = useState(false);
+  const [recordUserFace, setRecordUserFace] = useState(false);
 
   const pipVideoRef = useRef<HTMLVideoElement | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const hasGreetedThisCallRef = useRef(false);
   const didAutoStartRef = useRef(false);
-  const autoRecordedThisCallRef = useRef(false);
   const lastFrameSigRef = useRef<string>("");
   const lastFrameSentAtRef = useRef<number>(0);
 
@@ -249,6 +262,31 @@ export default function App() {
     loadConfigStatus();
   }, [loadConfigStatus]);
 
+  const loadCompanyHubData = useCallback(() => {
+    void fetch(getApiUrl("/api/company/kb"), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((kb: CompanyKnowledgeBase | null) => {
+        if (kb) setCompanyKb(kb);
+      })
+      .catch(() => undefined);
+    void fetch(getApiUrl("/api/company/enquiries"), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { enquiries?: ProjectEnquiryRecord[] } | null) => {
+        if (data?.enquiries) setProjectEnquiries(data.enquiries);
+      })
+      .catch(() => undefined);
+    void fetch(getApiUrl("/api/company/tickets"), { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data: { tickets?: SupportTicketRecord[] } | null) => {
+        if (data?.tickets) setSupportTickets(data.tickets);
+      })
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    loadCompanyHubData();
+  }, [loadCompanyHubData]);
+
   const simli = useSimliPresenter({
     apiSettings,
     dataSaver,
@@ -286,6 +324,18 @@ export default function App() {
     []
   );
 
+  const handleProjectEnquiry = useCallback((enquiry: ProjectEnquiryRecord) => {
+    setProjectEnquiries((prev) =>
+      prev.some((p) => p.reference === enquiry.reference) ? prev : [enquiry, ...prev]
+    );
+  }, []);
+
+  const handleSupportTicket = useCallback((ticket: SupportTicketRecord) => {
+    setSupportTickets((prev) =>
+      prev.some((t) => t.reference === ticket.reference) ? prev : [ticket, ...prev]
+    );
+  }, []);
+
   const live = useLiveSession({
     mode,
     mission,
@@ -307,6 +357,8 @@ export default function App() {
     onAgentOutcome: handleAgentOutcome,
     onLongFormPlan: handleLongFormPlan,
     onConversationMemory: handleConversationMemory,
+    onProjectEnquiry: handleProjectEnquiry,
+    onSupportTicket: handleSupportTicket,
   });
 
   const activePresenterName =
@@ -322,6 +374,7 @@ export default function App() {
     activeFeed,
     cameraFacing,
     privacyBlur,
+    includeUserVideo: recordUserFace,
     isSpeaking: simli.simliSpeaking || live.status === "explaining",
     isMicActive: live.isMicActive,
     getMicStream: live.getMicMediaStream,
@@ -366,25 +419,7 @@ export default function App() {
     researchResult,
   ]);
 
-  // Automatically start recording once per active call (as soon as live connection or media is active)
-  useEffect(() => {
-    if (!isCallActive) {
-      autoRecordedThisCallRef.current = false;
-      return;
-    }
-    if (autoRecordedThisCallRef.current || recorder.isRecording) return;
-    if (live.isConnected || hasAnyMediaActive) {
-      autoRecordedThisCallRef.current = true;
-      recorder.startRecording();
-    }
-  }, [
-    hasAnyMediaActive,
-    isCallActive,
-    live.isConnected,
-    recorder,
-  ]);
-
-  // Automatically stop & finalize recording when user ends call or turns off active sound AND video
+  // Automatically stop & finalize any opt-in recording when user ends call or turns off active sound AND video
   useEffect(() => {
     if (isSoundAndVideoOff && recorder.isRecording) {
       recorder.stopRecording();
@@ -1335,6 +1370,10 @@ export default function App() {
         onToggleDataSaver={handleToggleDataSaver}
         onOpenSettings={() => setIsSettingsOpen(true)}
         onOpenAccessibility={() => setIsAccessibilityOpen(true)}
+        onOpenCompanyHub={() => {
+          setIsCompanyHubOpen(true);
+          loadCompanyHubData();
+        }}
         accessibilityPrefs={accessibilityPrefs}
         savedTasks={savedTasks}
         onSaveCurrentTask={handleSaveCurrentTask}
@@ -1429,6 +1468,69 @@ export default function App() {
         }}
         hasInteracted={hasInteracted}
         showDownloadOptions={isSoundAndVideoOff}
+        recordUserFace={recordUserFace}
+        onToggleRecordUserFace={() => setRecordUserFace((prev) => !prev)}
+      />
+
+      <CompanyHubDrawer
+        isOpen={isCompanyHubOpen}
+        kb={companyKb}
+        enquiries={projectEnquiries}
+        tickets={supportTickets}
+        onClose={() => setIsCompanyHubOpen(false)}
+        onUpdateRecordStatus={async (
+          recordId: string,
+          approvalStatus: KnowledgeApprovalStatus
+        ) => {
+          const res = await fetch(
+            getApiUrl(`/api/company/kb/${encodeURIComponent(recordId)}`),
+            {
+              method: "PATCH",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ approvalStatus }),
+            }
+          );
+          const data = (await res.json()) as {
+            kb?: CompanyKnowledgeBase;
+            error?: string;
+          };
+          if (!res.ok || !data.kb) {
+            throw new Error(data.error || "Could not update record.");
+          }
+          setCompanyKb(data.kb);
+        }}
+        onSubmitEnquiry={async (payload) => {
+          const res = await fetch(getApiUrl("/api/company/enquiries"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = (await res.json()) as {
+            enquiry?: ProjectEnquiryRecord;
+            error?: string;
+          };
+          if (!res.ok || !data.enquiry) {
+            throw new Error(data.error || "Could not submit enquiry.");
+          }
+          handleProjectEnquiry(data.enquiry);
+          return data.enquiry;
+        }}
+        onSubmitTicket={async (payload) => {
+          const res = await fetch(getApiUrl("/api/company/tickets"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = (await res.json()) as {
+            ticket?: SupportTicketRecord;
+            error?: string;
+          };
+          if (!res.ok || !data.ticket) {
+            throw new Error(data.error || "Could not submit ticket.");
+          }
+          handleSupportTicket(data.ticket);
+          return data.ticket;
+        }}
       />
 
       <AccessibilityDrawer
@@ -1449,6 +1551,7 @@ export default function App() {
         onBackendUrlChange={() => {
           live.clearError();
           loadConfigStatus();
+          loadCompanyHubData();
         }}
       />
     </div>
