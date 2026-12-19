@@ -1062,10 +1062,10 @@ export function VideoCallStage({
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600/90 text-white text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0 tabular-nums"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white/95 text-[11px] font-medium tracking-wide whitespace-nowrap shrink-0 tabular-nums"
               >
-                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-                <span>REC {formatRecTime(recordingSeconds)}</span>
+                <span className="w-1.5 h-1.5 rounded-full bg-teal-300" />
+                <span>Saving locally · {formatRecTime(recordingSeconds)}</span>
               </span>
             ) : (
               <span className="hidden sm:inline text-xs font-medium text-white/85 whitespace-nowrap truncate">
@@ -1307,9 +1307,9 @@ export function VideoCallStage({
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 hover:bg-black/80 text-white text-[11px] font-semibold backdrop-blur-sm transition-colors"
             >
               {recordUserFace ? (
-                <span>Recording: AI + My face · Tap to hide face</span>
+                <span>Saving AI + your face · Tap to hide face</span>
               ) : (
-                <span>Recording: AI only (Your face hidden)</span>
+                <span>Saving AI only (your face is hidden) · Tap to include face</span>
               )}
             </button>
           )}
@@ -1586,18 +1586,18 @@ export function VideoCallStage({
                     onClick={onToggleRecording}
                     disabled={!isCallActive && !isRecording}
                     aria-pressed={isRecording}
-                    aria-label={isRecording ? "Stop recording conversation" : "Record conversation video"}
-                    title={isRecording ? "Stop recording" : "Record conversation video"}
+                    aria-label={isRecording ? "Stop saving conversation locally" : "Save conversation clip locally"}
+                    title={isRecording ? "Stop saving locally" : "Save conversation clip locally"}
                     className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors disabled:opacity-40 ${
                       isRecording
-                        ? "bg-rose-600 hover:bg-rose-700 text-white"
+                        ? "bg-teal-700 hover:bg-teal-800 text-white"
                         : "bg-slate-900/6 hover:bg-slate-900/12 text-slate-900"
                     }`}
                   >
                     {isRecording ? (
                       <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                     ) : (
-                      <Disc className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                      <Disc className="w-4 h-4 text-teal-700" aria-hidden="true" />
                     )}
                   </button>
                 )}

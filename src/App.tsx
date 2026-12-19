@@ -200,6 +200,7 @@ export default function App() {
   const screenStreamRef = useRef<MediaStream | null>(null);
   const hasGreetedThisCallRef = useRef(false);
   const didAutoStartRef = useRef(false);
+  const autoRecordedThisCallRef = useRef(false);
   const lastFrameSigRef = useRef<string>("");
   const lastFrameSentAtRef = useRef<number>(0);
 
@@ -419,7 +420,23 @@ export default function App() {
     researchResult,
   ]);
 
-  // Automatically stop & finalize any opt-in recording when user ends call or turns off active sound AND video
+  // Automatically start local clip saving once per active call (AI + voice by default, user's face hidden)
+  useEffect(() => {
+    if (!isCallActive) {
+      autoRecordedThisCallRef.current = false;
+      return;
+    }
+    if (
+      !autoRecordedThisCallRef.current &&
+      !recorder.isRecording &&
+      (live.isConnected || hasAnyMediaActive)
+    ) {
+      autoRecordedThisCallRef.current = true;
+      recorder.startRecording();
+    }
+  }, [hasAnyMediaActive, isCallActive, live.isConnected, recorder]);
+
+  // Automatically stop & finalize local recording when user ends call or turns off active sound AND video
   useEffect(() => {
     if (isSoundAndVideoOff && recorder.isRecording) {
       recorder.stopRecording();

@@ -441,12 +441,12 @@ export function useConversationRecorder({
       ctx.fillStyle = scrim;
       ctx.fillRect(0, CANVAS_HEIGHT - 220, CANVAS_WIDTH, 220);
 
-      // Top-left FrontDesk Live REC badge
+      // Top-left FrontDesk Live indicator badge
       ctx.save();
       drawRoundedRect(ctx, 28, 24, 248, 40, 20);
       ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
       ctx.fill();
-      ctx.fillStyle = "#EF4444";
+      ctx.fillStyle = "#14B8A6";
       ctx.beginPath();
       ctx.arc(52, 44, 6, 0, Math.PI * 2);
       ctx.fill();
