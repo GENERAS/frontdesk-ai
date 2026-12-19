@@ -10,6 +10,8 @@ import {
   CheckCircle2,
   ChevronUp,
   Circle,
+  Disc,
+  Download,
   ExternalLink,
   EyeOff,
   FileText,
@@ -27,10 +29,12 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Square,
   Trash2,
   Upload,
   Video,
   VideoOff,
+  Volume2,
   Wifi,
   WifiOff,
   X,
@@ -62,6 +66,13 @@ import { AgentResearchPanel } from "./AgentResearchPanel";
 import { ClassroomBlackboardPanel } from "./ClassroomBlackboardPanel";
 import { DocumentAnalysisPanel } from "./DocumentAnalysisPanel";
 import { LongFormPlanPanel } from "./LongFormPlanPanel";
+import type { RecordedConversation } from "../hooks/useConversationRecorder";
+
+function formatRecTime(totalSeconds: number): string {
+  const m = Math.floor(totalSeconds / 60);
+  const s = totalSeconds % 60;
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
 
 const PRESENTER_PORTRAIT_URL =
   "/assets/aistudio/image_7ea7fa5a.png";
@@ -149,6 +160,17 @@ interface VideoCallStageProps {
   onStartTopic: (topic: string) => void;
   onMarkStepDone: (stepId: string) => void;
   onPipVideoLoadedData: () => void;
+  isRecording?: boolean;
+  recordingSeconds?: number;
+  recordingError?: string | null;
+  lastRecording?: RecordedConversation | null;
+  onToggleRecording?: () => void;
+  onDismissLastRecording?: () => void;
+  onDismissRecordingError?: () => void;
+  isAudioSuspended?: boolean;
+  onResumeAudio?: () => void;
+  hasInteracted?: boolean;
+  showDownloadOptions?: boolean;
 }
 
 const LANGUAGES: { code: LanguageCode; short: string; label: string }[] = [
@@ -286,6 +308,17 @@ export function VideoCallStage({
   onStartTopic,
   onMarkStepDone,
   onPipVideoLoadedData,
+  isRecording = false,
+  recordingSeconds = 0,
+  recordingError = null,
+  lastRecording = null,
+  onToggleRecording,
+  onDismissLastRecording,
+  onDismissRecordingError,
+  isAudioSuspended = false,
+  onResumeAudio,
+  hasInteracted = false,
+  showDownloadOptions = false,
 }: VideoCallStageProps) {
   const [textInput, setTextInput] = useState("");
   const [imageError, setImageError] = useState(false);
@@ -944,44 +977,32 @@ export function VideoCallStage({
 
       {/* Primary Full-Screen Live Human Call Stage */}
       <main className="relative flex-1 w-full h-[100dvh] lg:h-full bg-[#1C2126] lg:rounded-[32px] overflow-hidden shadow-xl flex flex-col">
-        {/* Real Presenter Poster (Instant First Paint, Crossfades Underneath Live WebRTC Human) */}
-        {!dataSaver && !imageError ? (
+        {/* Opening Studio Portrait — ONLY visible on initial app open before interaction or recording */}
+        {!hasInteracted && !isCallActive && !isRecording && !dataSaver && !imageError && !showSimliVideo ? (
           <img
             src={PRESENTER_PORTRAIT_URL}
             alt="FrontDesk Rwanda presenter"
             referrerPolicy="no-referrer"
             onError={() => setImageError(true)}
-            style={{
-              transform:
-                !showSimliVideo && !isNodding && effectiveSpeaking
-                  ? `scale(${(1 + activeLevel * 0.024).toFixed(4)})`
-                  : undefined,
-            }}
-            className={`absolute inset-0 w-full h-full object-cover object-[50%_18%] transition-all duration-300 ${
-              showSimliVideo ? "opacity-0 pointer-events-none" : "opacity-100"
-            } ${
-              !showSimliVideo && isNodding
-                ? "presenter-nod"
-                : !showSimliVideo && isCallActive && !effectiveSpeaking
-                  ? "presenter-breathe"
-                  : ""
-            }`}
+            className="absolute inset-0 w-full h-full object-cover object-[50%_18%] transition-opacity duration-300 opacity-100"
           />
         ) : !showSimliVideo ? (
-          <div className="absolute inset-0 bg-[#10201D] flex flex-col items-center justify-center px-6 text-center">
-            <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mb-5">
-              <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span>Data-Saver Audio Mode</span>
-            </div>
+          <div className="absolute inset-0 bg-gradient-to-br from-[#0D1A18] via-[#112422] to-[#0B141A] flex flex-col items-center justify-center px-6 text-center">
+            {dataSaver && (
+              <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mb-5">
+                <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+                <span>Data-Saver Audio Mode</span>
+              </div>
+            )}
             <div className="flex items-center justify-center gap-2 h-16" aria-hidden="true">
               {barWeights.map((w, idx) => (
                 <span
                   key={idx}
                   className={`w-2.5 h-14 rounded-full transition-colors ${
                     effectiveSpeaking
-                      ? "bg-amber-300 voice-bar-animate"
+                      ? "bg-teal-300 voice-bar-animate"
                       : isMicActive
-                        ? "bg-teal-400 voice-bar-animate"
+                        ? "bg-emerald-400 voice-bar-animate"
                         : "bg-slate-600"
                   }`}
                   style={{
@@ -991,8 +1012,17 @@ export function VideoCallStage({
                 />
               ))}
             </div>
-            <p className="mt-4 text-sm font-medium text-slate-200">
-              FrontDesk Voice &amp; Vision
+            <p className="mt-4 font-display text-base font-bold text-white/95">
+              {activePresenterName}
+            </p>
+            <p className="mt-1 text-xs font-medium text-slate-300">
+              {effectiveSpeaking
+                ? "Speaking live"
+                : isMicActive
+                  ? "Listening live"
+                  : isRecording
+                    ? "Recording paused audio"
+                    : "FrontDesk AI"}
             </p>
           </div>
         ) : null}
@@ -1018,9 +1048,20 @@ export function VideoCallStage({
             <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white drop-shadow-xs whitespace-nowrap shrink-0">
               FrontDesk
             </span>
-            <span className="hidden sm:inline text-xs font-medium text-white/85 whitespace-nowrap truncate">
-              · {showSimliVideo ? `Live ${activePresenterName} · ${voiceName}` : simliState === "connecting" ? `Starting ${activePresenterName}...` : `${activePresenterName} · ${voiceName}`}
-            </span>
+            {isRecording ? (
+              <span
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-rose-600/90 text-white text-[11px] font-bold tracking-wide whitespace-nowrap shrink-0 tabular-nums"
+              >
+                <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
+                <span>REC {formatRecTime(recordingSeconds)}</span>
+              </span>
+            ) : (
+              <span className="hidden sm:inline text-xs font-medium text-white/85 whitespace-nowrap truncate">
+                · {showSimliVideo ? `Live ${activePresenterName} · ${voiceName}` : simliState === "connecting" ? `Starting ${activePresenterName}...` : `${activePresenterName} · ${voiceName}`}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
@@ -1235,6 +1276,75 @@ export function VideoCallStage({
 
         {/* Signature Frosted Light Glass Bottom Dock (Matching Reference Mockup) */}
         <div className="relative z-20 safe-bottom px-3.5 sm:px-5 pt-2 flex flex-col items-center gap-2">
+          {/* Autoplay audio unlock pill (browsers sometimes mute initial auto-started audio until first tap) */}
+          {isCallActive && isAudioSuspended && onResumeAudio && (
+            <button
+              type="button"
+              onClick={onResumeAudio}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold shadow-lg transition-colors"
+            >
+              <Volume2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Tap to turn on live voice</span>
+            </button>
+          )}
+
+          {/* Recorded conversation ready to download — shown ONLY after sound AND video are turned off */}
+          {lastRecording && showDownloadOptions && !isRecording && (
+            <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-slate-900 bg-white/95 backdrop-blur-md border border-slate-200 px-3.5 py-2 rounded-2xl shadow-lg max-w-xl">
+              <span className="tabular-nums font-semibold mr-1">
+                Saved ({formatRecTime(lastRecording.durationSec)})
+              </span>
+              <a
+                href={lastRecording.url}
+                download={lastRecording.filename}
+                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-teal-700 hover:bg-teal-800 text-white font-semibold whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Video</span>
+              </a>
+              {lastRecording.transcriptTxtUrl && lastRecording.transcriptTxtFilename && (
+                <a
+                  href={lastRecording.transcriptTxtUrl}
+                  download={lastRecording.transcriptTxtFilename}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900 hover:bg-slate-800 text-white font-semibold whitespace-nowrap"
+                >
+                  <FileText className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Transcript</span>
+                </a>
+              )}
+              {lastRecording.transcriptSrtUrl && lastRecording.transcriptSrtFilename && (
+                <a
+                  href={lastRecording.transcriptSrtUrl}
+                  download={lastRecording.transcriptSrtFilename}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-900 font-semibold whitespace-nowrap"
+                >
+                  <span>Captions (.srt)</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={onDismissLastRecording}
+                aria-label="Dismiss saved recording"
+                className="p-1 rounded-full text-slate-500 hover:text-slate-800 hover:bg-slate-100"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {recordingError && (
+            <div className="flex items-center gap-2 text-[11px] font-medium text-rose-50 bg-rose-700/90 px-3 py-1.5 rounded-full max-w-md">
+              <span className="truncate">{recordingError}</span>
+              <button
+                type="button"
+                onClick={onDismissRecordingError}
+                className="underline font-semibold shrink-0"
+              >
+                OK
+              </button>
+            </div>
+          )}
+
           {/* Subtle non-blocking fallback hints + Retry Live Human action */}
           {(voiceNotice && language === "rw") || (simliNote && !dataSaver) ? (
             <div className="flex items-center gap-2 text-[11px] font-medium text-white/95 bg-black/55 backdrop-blur-sm px-3 py-1.5 rounded-full max-w-md">
@@ -1431,6 +1541,28 @@ export function VideoCallStage({
                     <VideoOff className="w-4 h-4" aria-hidden="true" />
                   )}
                 </button>
+
+                {onToggleRecording && (
+                  <button
+                    type="button"
+                    onClick={onToggleRecording}
+                    disabled={!isCallActive && !isRecording}
+                    aria-pressed={isRecording}
+                    aria-label={isRecording ? "Stop recording conversation" : "Record conversation video"}
+                    title={isRecording ? "Stop recording" : "Record conversation video"}
+                    className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors disabled:opacity-40 ${
+                      isRecording
+                        ? "bg-rose-600 hover:bg-rose-700 text-white"
+                        : "bg-slate-900/6 hover:bg-slate-900/12 text-slate-900"
+                    }`}
+                  >
+                    {isRecording ? (
+                      <Square className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    ) : (
+                      <Disc className="w-4 h-4 text-rose-600" aria-hidden="true" />
+                    )}
+                  </button>
+                )}
 
                 <button
                   type="button"

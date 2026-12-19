@@ -97,6 +97,7 @@ export function useLiveSession({
   const [voiceRouteMode, setVoiceRouteMode] =
     useState<VoiceRouteMode>("gemini-fallback");
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [isAudioSuspended, setIsAudioSuspended] = useState(false);
 
   const wsRef = useRef<WebSocket | null>(null);
   const playerRef = useRef<PcmAudioPlayer | null>(null);
@@ -247,9 +248,15 @@ export function useLiveSession({
 
   useEffect(() => {
     let rafId = 0;
-    const tick = () => {
+    let lastSuspendedCheck = 0;
+    const tick = (now: number) => {
       if (playerRef.current) {
         setOutputLevel(playerRef.current.getOutputLevel());
+        if (now - lastSuspendedCheck > 400) {
+          lastSuspendedCheck = now;
+          const suspended = playerRef.current.isContextSuspended();
+          setIsAudioSuspended((prev) => (prev === suspended ? prev : suspended));
+        }
       }
       rafId = requestAnimationFrame(tick);
     };
@@ -1044,16 +1051,16 @@ export function useLiveSession({
     }
   }, []);
 
-  // Gentle Nuance-style silence patience check-ins (max 2 per quiet stretch, never in Quiet mode)
+  // Proactive Nuance-style silence guide: gently checks in, then introduces all services so the user can jump back in easily (max 3 per quiet stretch, never in Quiet mode)
   useEffect(() => {
-    if (!isConnected || !isMicActive || proactivity === "quiet") return;
+    if (!isConnected || proactivity === "quiet") return;
     const timer = window.setInterval(() => {
       if (wsRef.current?.readyState !== WebSocket.OPEN) return;
       if (!hasAssistantSpokenRef.current) return;
       if (userIsSpeakingRef.current) return;
       if (statusRef.current !== "listening") return;
       if (playerRef.current?.isPlaying()) return;
-      if (silenceCheckCountRef.current >= 2) return;
+      if (silenceCheckCountRef.current >= 3) return;
 
       const lastActivity = Math.max(
         lastAssistantTurnEndedAtRef.current,
@@ -1062,20 +1069,25 @@ export function useLiveSession({
       if (!lastActivity) return;
       const idleMs = Date.now() - lastActivity;
 
-      if (silenceCheckCountRef.current === 0 && idleMs >= 10_000) {
+      if (silenceCheckCountRef.current === 0 && idleMs >= 9_000) {
         silenceCheckCountRef.current = 1;
         sendSilentCue(
-          "[LIVE PRESENCE CUE]: The user has been quiet for 10 seconds after you spoke. Give ONE ultra-short, calm, friendly reassurance in their language (under 8 words), like 'Take your time, no rush' or 'Want to try a simpler step?'. Do NOT repeat your previous sentence."
+          "[LIVE PRESENCE CUE]: The user has been quiet for about 9 seconds after you spoke. Speak naturally and warmly in their selected language (1 short sentence, under 12 words): check if they are still there, thinking, or want to start with something simple right in front of them. Do NOT repeat your last sentence."
         );
-      } else if (silenceCheckCountRef.current === 1 && idleMs >= 26_000) {
+      } else if (silenceCheckCountRef.current === 1 && idleMs >= 21_000) {
         silenceCheckCountRef.current = 2;
         sendSilentCue(
-          "[LIVE PRESENCE CUE]: The user is still quiet. Say ONE super-short warm line (under 7 words) like 'I am right here whenever you are ready', then wait silently."
+          "[LIVE PRESENCE CUE]: The user is still quiet. Warmly and naturally invite them back into conversation (2 to 3 crisp spoken sentences in their selected language) by briefly explaining all the real ways you can help right now: reading and checking documents or invoices, spotting suspicious messages or MoMo scams, guiding live screen steps like IremboGov or RRA, searching online for jobs or scholarships or facts, translating between Kinyarwanda, English, and French, teaching lessons on the blackboard, doing quick math or budget checks, and helping draft CVs, letters, or deep discussions. Be honest you are an AI assistant, keep it friendly and easy to respond to, and invite them to just talk, show their camera, share their screen, or type."
+        );
+      } else if (silenceCheckCountRef.current === 2 && idleMs >= 42_000) {
+        silenceCheckCountRef.current = 3;
+        sendSilentCue(
+          "[LIVE PRESENCE CUE]: The user has stayed quiet for a while. Give ONE calm, warm closing line in their selected language (under 14 words) saying you are right here whenever they want to talk, show something, or tap a mode, then wait quietly."
         );
       }
-    }, 2000);
+    }, 1500);
     return () => window.clearInterval(timer);
-  }, [isConnected, isMicActive, proactivity, sendSilentCue]);
+  }, [isConnected, proactivity, sendSilentCue]);
 
   const clearTranscripts = useCallback(() => {
     setTranscripts([]);
@@ -1131,6 +1143,16 @@ export function useLiveSession({
     [abortPendingIjwiRequests, ensureSession]
   );
 
+  const getMicMediaStream = useCallback(() => micStreamRef.current, []);
+  const getOutputMediaStream = useCallback(
+    () => playerRef.current?.getOutputMediaStream() ?? null,
+    []
+  );
+  const resumeAudio = useCallback(() => {
+    setIsAudioSuspended(false);
+    return playerRef.current?.resumeContext() ?? Promise.resolve();
+  }, []);
+
   return {
     isConnected,
     isMicActive,
@@ -1144,6 +1166,10 @@ export function useLiveSession({
     microAckText,
     voiceRouteMode,
     voiceNotice,
+    isAudioSuspended,
+    resumeAudio,
+    getMicMediaStream,
+    getOutputMediaStream,
     ensureSession,
     prewarmSession,
     reconnectVoice,

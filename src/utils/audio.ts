@@ -119,6 +119,7 @@ export function computeRmsLevel(samples: Float32Array): number {
 export class PcmAudioPlayer {
   private ctx: AudioContext | null = null;
   private analyser: AnalyserNode | null = null;
+  private recordDest: MediaStreamAudioDestinationNode | null = null;
   private nextStartTime = 0;
   private activeSources = new Set<AudioBufferSourceNode>();
   private freqData: Uint8Array<ArrayBuffer> | null = null;
@@ -130,12 +131,35 @@ export class PcmAudioPlayer {
       this.analyser.fftSize = 64;
       this.analyser.smoothingTimeConstant = 0.6;
       this.analyser.connect(this.ctx.destination);
+      try {
+        this.recordDest = this.ctx.createMediaStreamDestination();
+        this.analyser.connect(this.recordDest);
+      } catch {
+        this.recordDest = null;
+      }
       this.freqData = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
     }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume();
     }
     return this.ctx;
+  }
+
+  public getOutputMediaStream(): MediaStream | null {
+    this.ensureContext();
+    return this.recordDest ? this.recordDest.stream : null;
+  }
+
+  public isContextSuspended(): boolean {
+    return Boolean(this.ctx && this.ctx.state === "suspended");
+  }
+
+  public resumeContext(): Promise<void> {
+    if (!this.ctx) return Promise.resolve();
+    if (this.ctx.state === "suspended") {
+      return this.ctx.resume().catch(() => undefined);
+    }
+    return Promise.resolve();
   }
 
   public enqueueBase64Pcm(base64: string, onPlaybackEnded?: () => void) {

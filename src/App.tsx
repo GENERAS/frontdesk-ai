@@ -3,6 +3,7 @@ import { AccessibilityDrawer } from "./components/AccessibilityDrawer";
 import { ApiSettingsDrawer } from "./components/ApiSettingsDrawer";
 import { VideoCallStage, type ActivePipFeed } from "./components/VideoCallStage";
 import { useLiveSession } from "./hooks/useLiveSession";
+import { useConversationRecorder } from "./hooks/useConversationRecorder";
 import {
   DEFAULT_MALE_FACE_ID,
   DEFAULT_VOICE_NAME,
@@ -73,7 +74,7 @@ function buildSmartOpeningCue(options: {
     : null;
 
   const baseRules =
-    "You just connected to a live video call. Lead immediately like a real friend sitting beside the user — NEVER ask a generic 'How can I help you today?'. Keep it to 1 to 2 ultra-short spoken sentences (under 12 words each) in the user's selected language.";
+    "You just started a live call as the user opened the app. Speak immediately in a warm, natural, observant conversational tone — never say a robotic 'How can I help you today?'. Keep it transparent that you are FrontDesk AI (never falsely claim to be a human). Keep your opening to 2 crisp spoken sentences in the user's selected language: notice what you see right now, then offer a concrete easy starting question.";
 
   if (unfinishedTask && nextTaskStep) {
     const lightNote =
@@ -96,11 +97,11 @@ function buildSmartOpeningCue(options: {
   }
 
   if (sourceKind === "audio") {
-    return `${baseRules} Their camera is off/unavailable — mention that casually (totally fine, you're listening) and offer one easy concrete way to start: either tell you what they're stuck on or share their screen.`;
+    return `${baseRules} Greet them warmly as FrontDesk AI right away — their camera is off or not shared yet, which is totally fine — and immediately invite them in with one quick question asking what they want to tackle (like checking a document, a suspicious message, a screen task, finding jobs, translating, or learning).`;
   }
 
   if (isLowLight) {
-    return `${baseRules} The camera frame is very dark/silhouette-like. Acknowledge that warmly and playfully once ('Kind of dark on your side — totally fine, I'm listening'), then offer one easy starting move (show a screen/document or just say what's stressing them).`;
+    return `${baseRules} The camera frame is very dark/silhouette-like. Acknowledge that warmly and lightly once ('Pretty dark on your side — totally fine, I'm listening'), then ask what they're working on so you can jump in right away.`;
   }
 
   const missionHook =
@@ -112,7 +113,7 @@ function buildSmartOpeningCue(options: {
           ? "Jump right into interview mode warmly with one quick opener question."
           : mission === "teach"
             ? "Ask what one topic they want to knock out together on the board."
-            : "React warmly to what you visibly see on camera, then jump right in with one concrete, low-effort hook (like tackling a form, checking a message, or sorting what's in front of them).";
+            : "React naturally to what you visibly see on camera (setting, lighting, document, phone, or person), then jump right in with one friendly question asking what they want to work on together (a form, message, document, job search, translation, or lesson).";
 
   return `${baseRules} ${missionHook}`;
 }
@@ -178,11 +179,14 @@ export default function App() {
     useState<BlackboardLesson | null>(null);
   const [blackboardQuiz, setBlackboardQuiz] =
     useState<BlackboardQuiz | null>(null);
+  const [hasInteracted, setHasInteracted] = useState(false);
 
   const pipVideoRef = useRef<HTMLVideoElement | null>(null);
   const webcamStreamRef = useRef<MediaStream | null>(null);
   const screenStreamRef = useRef<MediaStream | null>(null);
   const hasGreetedThisCallRef = useRef(false);
+  const didAutoStartRef = useRef(false);
+  const autoRecordedThisCallRef = useRef(false);
   const lastFrameSigRef = useRef<string>("");
   const lastFrameSentAtRef = useRef<number>(0);
 
@@ -304,6 +308,88 @@ export default function App() {
     onLongFormPlan: handleLongFormPlan,
     onConversationMemory: handleConversationMemory,
   });
+
+  const activePresenterName =
+    PRESET_SIMLI_FACES.find((f) => f.id === apiSettings.simliFaceId)?.name ??
+    "FrontDesk";
+
+  const recorder = useConversationRecorder({
+    simliVideoRef: simli.videoRef,
+    simliAudioRef: simli.audioRef,
+    pipVideoRef,
+    showSimliVideo:
+      !dataSaver && apiSettings.enableSimliAvatar && simli.simliState === "connected",
+    activeFeed,
+    cameraFacing,
+    privacyBlur,
+    isSpeaking: simli.simliSpeaking || live.status === "explaining",
+    isMicActive: live.isMicActive,
+    getMicStream: live.getMicMediaStream,
+    getAiOutputStream: live.getOutputMediaStream,
+    latestTranscripts: live.transcripts,
+    presenterName: activePresenterName,
+  });
+
+  const [hadActiveMediaThisCall, setHadActiveMediaThisCall] = useState(false);
+  const hasAnyMediaActive =
+    live.isMicActive || isCameraOn || activeFeed === "screen";
+
+  useEffect(() => {
+    if (!isCallActive) {
+      setHadActiveMediaThisCall(false);
+      return;
+    }
+    if (hasAnyMediaActive) {
+      setHadActiveMediaThisCall(true);
+    }
+  }, [hasAnyMediaActive, isCallActive]);
+
+  const isSoundAndVideoOff =
+    !isCallActive || (hadActiveMediaThisCall && !hasAnyMediaActive);
+
+  // Automatically hide the opening portrait image once interaction or recording begins
+  useEffect(() => {
+    if (
+      isCallActive ||
+      recorder.isRecording ||
+      live.transcripts.length > 0 ||
+      Boolean(documentResult) ||
+      Boolean(researchResult)
+    ) {
+      setHasInteracted(true);
+    }
+  }, [
+    documentResult,
+    isCallActive,
+    live.transcripts.length,
+    recorder.isRecording,
+    researchResult,
+  ]);
+
+  // Automatically start recording once per active call (as soon as live connection or media is active)
+  useEffect(() => {
+    if (!isCallActive) {
+      autoRecordedThisCallRef.current = false;
+      return;
+    }
+    if (autoRecordedThisCallRef.current || recorder.isRecording) return;
+    if (live.isConnected || hasAnyMediaActive) {
+      autoRecordedThisCallRef.current = true;
+      recorder.startRecording();
+    }
+  }, [
+    hasAnyMediaActive,
+    isCallActive,
+    live.isConnected,
+    recorder,
+  ]);
+
+  // Automatically stop & finalize recording when user ends call or turns off active sound AND video
+  useEffect(() => {
+    if (isSoundAndVideoOff && recorder.isRecording) {
+      recorder.stopRecording();
+    }
+  }, [isSoundAndVideoOff, recorder]);
 
   // Keep PiP <video> srcObject synchronized with active feed
   const attachPipStream = useCallback(() => {
@@ -530,6 +616,9 @@ export default function App() {
   }, [apiSettings.enableSimliAvatar, live, sendProactiveGreetingWithFrame, simli]);
 
   const handleEndCall = useCallback(() => {
+    if (recorder.isRecording) {
+      recorder.stopRecording();
+    }
     setIsCallActive(false);
     setCallStartedAt(null);
     isCallActiveRef.current = false;
@@ -550,7 +639,7 @@ export default function App() {
     }
     live.disconnectSession();
     void simli.stopSimli();
-  }, [live, simli, stopScreenTracks]);
+  }, [live, recorder, simli, stopScreenTracks]);
 
   const handleToggleCamera = useCallback(async () => {
     if (isCameraOn) {
@@ -1033,6 +1122,37 @@ export default function App() {
     };
   }, [stopScreenTracks]);
 
+  // Auto-start live presence shortly after initial open so opening portrait shows briefly on first paint, then switches into live conversation + auto-recording
+  useEffect(() => {
+    if (didAutoStartRef.current) return;
+    const timer = window.setTimeout(() => {
+      if (didAutoStartRef.current || isCallActiveRef.current) return;
+      didAutoStartRef.current = true;
+      void handleStartCall();
+    }, 500);
+    return () => window.clearTimeout(timer);
+  }, [handleStartCall]);
+
+  // Unlock suspended WebAudio on the very first user gesture anywhere in the app
+  useEffect(() => {
+    if (!live.isAudioSuspended) return;
+    const unlock = () => {
+      void live.resumeAudio();
+      if (simli.videoRef.current) {
+        void simli.videoRef.current.play().catch(() => undefined);
+      }
+      if (simli.audioRef.current) {
+        void simli.audioRef.current.play().catch(() => undefined);
+      }
+    };
+    window.addEventListener("pointerdown", unlock, { once: true });
+    window.addEventListener("keydown", unlock, { once: true });
+    return () => {
+      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("keydown", unlock);
+    };
+  }, [live.isAudioSuspended, live.resumeAudio, simli.audioRef, simli.videoRef]);
+
   const handleLanguageChange = useCallback((nextLang: LanguageCode) => {
     setLanguage(nextLang);
     saveLanguagePref(nextLang);
@@ -1284,6 +1404,31 @@ export default function App() {
         onStartTopic={handleStartTopic}
         onMarkStepDone={handleMarkStepDone}
         onPipVideoLoadedData={() => void sendProactiveGreetingWithFrame()}
+        isRecording={recorder.isRecording}
+        recordingSeconds={recorder.elapsedSeconds}
+        recordingError={recorder.recordingError}
+        lastRecording={recorder.lastRecording}
+        onToggleRecording={() => {
+          if (recorder.isRecording) {
+            recorder.stopRecording();
+          } else {
+            recorder.startRecording();
+          }
+        }}
+        onDismissLastRecording={recorder.dismissLastRecording}
+        onDismissRecordingError={recorder.clearRecordingError}
+        isAudioSuspended={live.isAudioSuspended}
+        onResumeAudio={() => {
+          void live.resumeAudio();
+          if (simli.videoRef.current) {
+            void simli.videoRef.current.play().catch(() => undefined);
+          }
+          if (simli.audioRef.current) {
+            void simli.audioRef.current.play().catch(() => undefined);
+          }
+        }}
+        hasInteracted={hasInteracted}
+        showDownloadOptions={isSoundAndVideoOff}
       />
 
       <AccessibilityDrawer
