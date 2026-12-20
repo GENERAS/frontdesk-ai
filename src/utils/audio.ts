@@ -122,14 +122,14 @@ export class PcmAudioPlayer {
   private recordDest: MediaStreamAudioDestinationNode | null = null;
   private nextStartTime = 0;
   private activeSources = new Set<AudioBufferSourceNode>();
-  private freqData: Uint8Array<ArrayBuffer> | null = null;
+  private timeData: Uint8Array<ArrayBuffer> | null = null;
 
   public ensureContext(): AudioContext {
     if (!this.ctx) {
       this.ctx = new AudioContext({ sampleRate: 24000 });
       this.analyser = this.ctx.createAnalyser();
-      this.analyser.fftSize = 64;
-      this.analyser.smoothingTimeConstant = 0.6;
+      this.analyser.fftSize = 256;
+      this.analyser.smoothingTimeConstant = 0.25;
       this.analyser.connect(this.ctx.destination);
       try {
         this.recordDest = this.ctx.createMediaStreamDestination();
@@ -137,7 +137,7 @@ export class PcmAudioPlayer {
       } catch {
         this.recordDest = null;
       }
-      this.freqData = new Uint8Array(new ArrayBuffer(this.analyser.frequencyBinCount));
+      this.timeData = new Uint8Array(new ArrayBuffer(this.analyser.fftSize));
     }
     if (this.ctx.state === "suspended") {
       void this.ctx.resume();
@@ -234,16 +234,35 @@ export class PcmAudioPlayer {
     return this.activeSources.size > 0;
   }
 
+  public isActuallyPlaying(): boolean {
+    return Boolean(
+      this.ctx && this.ctx.state === "running" && this.activeSources.size > 0
+    );
+  }
+
+  public getRemainingPlaybackSec(): number {
+    if (!this.ctx || this.activeSources.size === 0) return 0;
+    return Math.max(0, this.nextStartTime - this.ctx.currentTime);
+  }
+
   public getOutputLevel(): number {
-    if (!this.analyser || !this.freqData || this.activeSources.size === 0) {
+    if (
+      !this.analyser ||
+      !this.timeData ||
+      !this.ctx ||
+      this.ctx.state !== "running" ||
+      this.activeSources.size === 0
+    ) {
       return 0;
     }
-    this.analyser.getByteFrequencyData(this.freqData);
-    let total = 0;
-    for (let i = 0; i < this.freqData.length; i++) {
-      total += this.freqData[i];
+    this.analyser.getByteTimeDomainData(this.timeData);
+    let sumSq = 0;
+    for (let i = 0; i < this.timeData.length; i++) {
+      const normalized = (this.timeData[i] - 128) / 128;
+      sumSq += normalized * normalized;
     }
-    return Math.min(1, total / (this.freqData.length * 140));
+    const rms = Math.sqrt(sumSq / this.timeData.length);
+    return Math.min(1, rms * 3.8);
   }
 
   public playWarmAckCue() {
@@ -269,7 +288,7 @@ export class PcmAudioPlayer {
       void this.ctx.close();
       this.ctx = null;
       this.analyser = null;
-      this.freqData = null;
+      this.timeData = null;
     }
   }
 }

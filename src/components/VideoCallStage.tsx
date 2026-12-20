@@ -359,7 +359,8 @@ export function VideoCallStage({
 
   const showSimliVideo =
     !dataSaver && enableSimliAvatar && simliState === "connected";
-  const effectiveSpeaking = simliSpeaking || status === "explaining";
+  const effectiveSpeaking =
+    simliSpeaking || (!showSimliVideo && outputLevel >= 0.03) || (status === "explaining" && outputLevel > 0.01);
   const currentMission =
     MISSIONS.find((m) => m.id === mission) ?? MISSIONS[0];
   const activePresenter = PRESET_SIMLI_FACES.find((f) => f.id === simliFaceId);
@@ -1360,9 +1361,9 @@ export function VideoCallStage({
               className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 hover:bg-black/80 text-white text-[11px] font-semibold backdrop-blur-sm transition-colors"
             >
               {recordUserFace ? (
-                <span>Saving AI + your face · Tap to hide face</span>
+                <span>Split-screen: AI + your face · Tap to hide face</span>
               ) : (
-                <span>Saving AI only (your face is hidden) · Tap to include face</span>
+                <span>AI only · Tap to add face (split-screen video)</span>
               )}
             </button>
           )}

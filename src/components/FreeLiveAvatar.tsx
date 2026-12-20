@@ -47,6 +47,7 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
   const [imgError, setImgError] = useState(false);
   const [viseme, setViseme] = useState<Viseme>("closed");
   const [isBlinking, setIsBlinking] = useState(false);
+  const [envLevel, setEnvLevel] = useState(0);
   const [headPhase, setHeadPhase] = useState(0);
 
   const outputLevelRef = useRef(outputLevel);
@@ -58,6 +59,7 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
   useEffect(() => {
     setImgError(false);
     setViseme("closed");
+    setEnvLevel(0);
     setIsBlinking(false);
   }, [frames.closed]);
 
@@ -70,59 +72,55 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
     });
   }, [frames]);
 
-  // Real-time lip-sync engine driven by live audio energy + natural syllable rhythm
+  // Real-time audio-locked lip-sync engine (45ms envelope sampler)
+  // Mouth ONLY moves when real sound leaves the speakers — zero silent flapping.
   useEffect(() => {
-    if (!isSpeaking) {
-      setViseme("closed");
-      return;
-    }
+    let smooth = 0;
+    let phase = 0;
+    let lastViseme: Viseme = "closed";
+    let holdTicks = 0;
 
-    let step = 0;
-    let cancelled = false;
-    let timer = 0;
+    const timer = window.setInterval(() => {
+      const raw = Math.max(0, Math.min(1, outputLevelRef.current));
+      // Fast attack on syllables, gentle natural release on pauses
+      const coeff = raw > smooth ? 0.65 : 0.36;
+      smooth = smooth + (raw - smooth) * coeff;
+      if (smooth < 0.008) smooth = 0;
 
-    const tick = () => {
-      if (cancelled || !isSpeakingRef.current) return;
-      const lvl = Math.max(0, Math.min(1, outputLevelRef.current));
-      step += 1;
+      setEnvLevel((prev) => (Math.abs(prev - smooth) > 0.015 ? smooth : prev));
 
-      // Combine real audio energy with organic speech syllable cadence
-      // so lips still articulate naturally during softer Kinyarwanda/French/English syllables.
-      let next: Viseme;
-      if (lvl > 0.14) {
-        next = step % 4 === 0 ? "mid" : "open";
-      } else if (lvl > 0.04) {
-        const pattern: Viseme[] = ["mid", "open", "mid", "closed", "open", "mid"];
-        next = pattern[step % pattern.length];
+      let target: Viseme;
+      if (smooth >= 0.22) {
+        target = "open";
+      } else if (smooth >= 0.055) {
+        target = "mid";
       } else {
-        // Gentle fallback speech cadence whenever AI turn is marked speaking
-        const cadence: Viseme[] = [
-          "mid",
-          "open",
-          "mid",
-          "closed",
-          "mid",
-          "open",
-          "closed",
-          "mid",
-        ];
-        next = cadence[step % cadence.length];
+        target = "closed";
       }
 
-      setViseme(next);
-      setHeadPhase((p) => (p + 1) % 360);
+      // Brief 1-tick hysteresis keeps mouth smooth during quick consonant dips
+      if (target !== lastViseme) {
+        if (target === "closed" && holdTicks < 1 && smooth > 0.025) {
+          holdTicks += 1;
+        } else {
+          holdTicks = 0;
+          lastViseme = target;
+          setViseme(target);
+        }
+      } else {
+        holdTicks = 0;
+      }
 
-      // Vary syllable timing slightly (95ms–145ms) so speech feels human, never robotic
-      const delay = 95 + Math.floor(Math.random() * 50);
-      timer = window.setTimeout(tick, delay);
-    };
+      if (smooth > 0.04) {
+        phase = (phase + 1) % 360;
+        setHeadPhase(phase);
+      }
+    }, 45);
 
-    tick();
     return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
+      window.clearInterval(timer);
     };
-  }, [isSpeaking]);
+  }, [presenterName]);
 
   // Natural autonomous eye-blink loop (every 2.6–5.2s for 135ms)
   useEffect(() => {
@@ -151,33 +149,33 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
     };
   }, [presenterName]);
 
-  const clampedOut = Math.max(0, Math.min(1, outputLevel));
+  const actuallySpeaking = envLevel >= 0.035;
   const clampedIn = Math.max(0, Math.min(1, inputLevel));
-  const activeLevel = isSpeaking ? Math.max(clampedOut, 0.35) : isListening ? clampedIn : 0;
+  const activeLevel = actuallySpeaking ? envLevel : isListening ? clampedIn : 0;
 
-  // Noticeable yet natural GPU-composited head motion synced to speech
+  // Natural GPU-composited head motion driven strictly by live speech energy
   const motionStyle = useMemo<React.CSSProperties>(() => {
-    if (isSpeaking) {
-      const liftY = -2.5 - clampedOut * 5.5 + Math.sin(headPhase * 0.35) * 2.2;
-      const swayX = Math.sin(headPhase * 0.22) * 3.0;
-      const tiltDeg = Math.sin(headPhase * 0.28) * 1.15;
-      const scale = 1.028 + clampedOut * 0.024;
+    if (actuallySpeaking) {
+      const liftY = -1.5 - envLevel * 5.0 + Math.sin(headPhase * 0.24) * 1.6;
+      const swayX = Math.sin(headPhase * 0.14) * 2.2;
+      const tiltDeg = Math.sin(headPhase * 0.18) * 0.85;
+      const scale = 1.022 + envLevel * 0.022;
       return {
         transform: `scale(${scale.toFixed(4)}) translate3d(${swayX.toFixed(2)}px, ${liftY.toFixed(2)}px, 0) rotate(${tiltDeg.toFixed(2)}deg)`,
-        transition: "transform 180ms cubic-bezier(0.22, 1, 0.36, 1)",
+        transition: "transform 130ms cubic-bezier(0.22, 1, 0.36, 1)",
         willChange: "transform",
       };
     }
 
     const listenTilt = isListening && clampedIn > 0.06 ? clampedIn * 1.1 : 0;
     return {
-      transform: `scale(1.018) rotate(${listenTilt.toFixed(2)}deg)`,
+      transform: `scale(1.016) rotate(${listenTilt.toFixed(2)}deg)`,
       transition: "transform 280ms cubic-bezier(0.22, 1, 0.36, 1)",
       willChange: "transform",
     };
-  }, [clampedIn, clampedOut, headPhase, isListening, isSpeaking]);
+  }, [actuallySpeaking, clampedIn, envLevel, headPhase, isListening]);
 
-  // Show blink layer only when eyes should blink (avoiding full-mouth conflict on wide open vowel)
+  // Show blink layer only when eyes should blink (avoiding conflict on wide open vowel)
   const showBlink = isBlinking && viseme === "closed";
 
   const frameClass = `absolute inset-0 w-full h-full object-cover ${frames.objectPosition} pointer-events-none select-none`;
@@ -187,7 +185,7 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
       {/* Multi-frame pixel-aligned talking & blinking portrait */}
       {!imgError ? (
         <div
-          className={`absolute inset-0 ${!isSpeaking ? "presenter-breathe" : ""} ${
+          className={`absolute inset-0 ${!actuallySpeaking ? "presenter-breathe" : ""} ${
             isNodding ? "presenter-nod" : ""
           }`}
           style={motionStyle}
@@ -240,7 +238,7 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
         style={{
           background:
             "radial-gradient(ellipse 68% 58% at 50% 34%, rgba(20, 184, 166, 0.20), transparent 72%)",
-          opacity: isSpeaking ? 0.3 + clampedOut * 0.65 : isListening ? 0.18 : 0,
+          opacity: actuallySpeaking ? 0.25 + envLevel * 0.65 : isListening ? 0.16 : 0,
         }}
       />
 
@@ -254,23 +252,17 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
           <div className="flex items-center gap-0.5 h-3" aria-hidden="true">
             {BAR_WEIGHTS.map((w, idx) => {
               const barScale =
-                isSpeaking || isListening
+                actuallySpeaking || isListening
                   ? Math.max(
                       0.28,
-                      Math.min(
-                        1,
-                        0.28 +
-                          (isSpeaking
-                            ? (0.35 + ((headPhase + idx * 2) % 5) * 0.16) * w
-                            : activeLevel * w * 1.4)
-                      )
+                      Math.min(1, 0.28 + activeLevel * w * 1.45)
                     )
                   : 0.28;
               return (
                 <span
                   key={idx}
-                  className={`w-0.5 h-3 rounded-full transition-transform duration-100 ${
-                    isSpeaking
+                  className={`w-0.5 h-3 rounded-full transition-transform duration-75 ${
+                    actuallySpeaking
                       ? "bg-teal-300"
                       : isListening
                         ? "bg-emerald-300"
@@ -285,7 +277,7 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
           <span className="text-white/75 hidden sm:inline">
             {simliConnecting
               ? "· Connecting HD…"
-              : isSpeaking
+              : actuallySpeaking
                 ? "· Speaking"
                 : isListening
                   ? "· Listening"

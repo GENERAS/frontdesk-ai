@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { TranscriptEntry } from "../types";
+import type { LanguageCode, TranscriptEntry } from "../types";
+import { getPresenterFrames } from "../lib/presenterFrames";
 
 export interface UseConversationRecorderOptions {
   simliVideoRef: RefObject<HTMLVideoElement | null>;
@@ -12,6 +13,10 @@ export interface UseConversationRecorderOptions {
   includeUserVideo?: boolean;
   isSpeaking: boolean;
   isMicActive: boolean;
+  outputLevel?: number;
+  inputLevel?: number;
+  presenterGender?: "male" | "female";
+  language?: LanguageCode;
   getMicStream: () => MediaStream | null;
   getAiOutputStream: () => MediaStream | null;
   latestTranscripts: TranscriptEntry[];
@@ -33,6 +38,7 @@ export interface RecordedConversation {
 
 const CANVAS_WIDTH = 1280;
 const CANVAS_HEIGHT = 720;
+const HALF_W = CANVAS_WIDTH / 2;
 
 function pickSupportedMimeType(): string {
   if (typeof MediaRecorder === "undefined") return "";
@@ -184,92 +190,113 @@ function drawRoundedRect(
   ctx.closePath();
 }
 
-function wrapText(
+/**
+ * Returns the trailing ~2 short lines of the latest utterance so burned-in
+ * captions always stay compact, current, and in lockstep with live speech.
+ */
+function getTailCaptionLines(
   ctx: CanvasRenderingContext2D,
   text: string,
   maxWidth: number,
   maxLines = 2
 ): string[] {
-  const words = text.trim().split(/\s+/);
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return [];
+
+  // Keep only the most recent ~16 words so subtitles never pile up into a wall of text
+  const recent = words.length > 16 ? words.slice(words.length - 16) : words;
   const lines: string[] = [];
   let current = "";
-  for (const word of words) {
+  for (const word of recent) {
     const test = current ? `${current} ${word}` : word;
     if (ctx.measureText(test).width > maxWidth && current) {
       lines.push(current);
       current = word;
-      if (lines.length === maxLines) {
-        lines[lines.length - 1] = `${lines[lines.length - 1].slice(0, -1)}…`;
-        return lines;
-      }
     } else {
       current = test;
     }
   }
   if (current) lines.push(current);
-  return lines.slice(0, maxLines);
+  return lines.slice(-maxLines);
 }
 
-function drawVoiceStudioBackground(
+interface LoadedFrameSet {
+  closed: HTMLImageElement;
+  mid: HTMLImageElement;
+  open: HTMLImageElement;
+  blink: HTMLImageElement;
+}
+
+function loadFrameSet(name: string, gender: "male" | "female"): LoadedFrameSet {
+  const urls = getPresenterFrames(name, gender);
+  const makeImg = (src: string) => {
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.src = src;
+    return img;
+  };
+  return {
+    closed: makeImg(urls.closed),
+    mid: makeImg(urls.mid),
+    open: makeImg(urls.open),
+    blink: makeImg(urls.blink),
+  };
+}
+
+function drawUserPlaceholderPanel(
   ctx: CanvasRenderingContext2D,
-  presenterName: string,
-  isSpeaking: boolean,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  label: string,
+  sublabel: string,
+  inputLevel: number,
   isMicActive: boolean,
   nowMs: number
 ) {
-  const bg = ctx.createLinearGradient(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
-  bg.addColorStop(0, "#0D1A18");
-  bg.addColorStop(0.55, "#112422");
-  bg.addColorStop(1, "#0B141A");
+  const bg = ctx.createLinearGradient(x, y, x + w, y + h);
+  bg.addColorStop(0, "#0F1E1C");
+  bg.addColorStop(1, "#0B1218");
   ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  ctx.fillRect(x, y, w, h);
 
-  const glow = ctx.createRadialGradient(
-    CANVAS_WIDTH / 2,
-    CANVAS_HEIGHT * 0.42,
-    20,
-    CANVAS_WIDTH / 2,
-    CANVAS_HEIGHT * 0.42,
-    360
-  );
-  if (isSpeaking) {
-    glow.addColorStop(0, "rgba(20, 184, 166, 0.34)");
-    glow.addColorStop(1, "rgba(20, 184, 166, 0)");
-  } else {
-    glow.addColorStop(0, "rgba(45, 212, 191, 0.16)");
-    glow.addColorStop(1, "rgba(45, 212, 191, 0)");
-  }
+  const cx = x + w / 2;
+  const cy = y + h * 0.44;
+
+  // Soft studio glow synced to user mic level
+  const glow = ctx.createRadialGradient(cx, cy, 10, cx, cy, 180);
+  const intensity = isMicActive ? Math.min(0.42, 0.16 + inputLevel * 0.35) : 0.1;
+  glow.addColorStop(0, `rgba(20, 184, 166, ${intensity.toFixed(3)})`);
+  glow.addColorStop(1, "rgba(20, 184, 166, 0)");
   ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+  ctx.fillRect(x, y, w, h);
 
-  // Clean live-voice bars (never shows the opening static portrait during recording)
-  const barCount = 7;
-  const barW = 14;
-  const gap = 16;
+  // Clean voice activity bars
+  const barCount = 5;
+  const barW = 10;
+  const gap = 12;
   const totalW = barCount * barW + (barCount - 1) * gap;
-  const startX = (CANVAS_WIDTH - totalW) / 2;
-  const centerY = CANVAS_HEIGHT * 0.42;
+  const startX = cx - totalW / 2;
+  const weights = [0.55, 0.9, 1.0, 0.78, 0.5];
 
   for (let i = 0; i < barCount; i++) {
-    const phase = nowMs / 170 + i * 0.72;
-    const base = isSpeaking ? 0.55 + Math.abs(Math.sin(phase)) * 0.9 : isMicActive ? 0.25 + Math.abs(Math.sin(phase * 0.6)) * 0.28 : 0.16;
-    const h = Math.max(20, Math.round(115 * base));
-    ctx.fillStyle = isSpeaking ? "#5EEAD4" : isMicActive ? "#2DD4BF" : "#475569";
-    drawRoundedRect(ctx, startX + i * (barW + gap), centerY - h / 2, barW, h, 8);
+    const wave = isMicActive
+      ? 0.25 + inputLevel * 0.95 * weights[i] + Math.abs(Math.sin(nowMs / 180 + i)) * inputLevel * 0.35
+      : 0.16;
+    const bh = Math.max(14, Math.min(92, Math.round(86 * wave)));
+    ctx.fillStyle = isMicActive && inputLevel > 0.04 ? "#34D399" : "#475569";
+    drawRoundedRect(ctx, startX + i * (barW + gap), cy - bh / 2, barW, bh, 5);
     ctx.fill();
   }
 
-  ctx.fillStyle = "rgba(255,255,255,0.92)";
-  ctx.font = "700 26px system-ui, -apple-system, sans-serif";
   ctx.textAlign = "center";
-  ctx.fillText(presenterName, CANVAS_WIDTH / 2, centerY + 112);
-  ctx.fillStyle = "rgba(203,213,225,0.85)";
-  ctx.font = "500 16px system-ui, -apple-system, sans-serif";
-  ctx.fillText(
-    isSpeaking ? "Speaking live · FrontDesk AI" : isMicActive ? "Listening live · FrontDesk AI" : "Live session · FrontDesk AI",
-    CANVAS_WIDTH / 2,
-    centerY + 140
-  );
+  ctx.fillStyle = "rgba(255,255,255,0.92)";
+  ctx.font = "600 22px system-ui, -apple-system, sans-serif";
+  ctx.fillText(label, cx, cy + 84);
+  ctx.fillStyle = "rgba(203,213,225,0.72)";
+  ctx.font = "500 14px system-ui, -apple-system, sans-serif";
+  ctx.fillText(sublabel, cx, cy + 110);
   ctx.textAlign = "left";
 }
 
@@ -284,6 +311,10 @@ export function useConversationRecorder({
   includeUserVideo = false,
   isSpeaking,
   isMicActive,
+  outputLevel = 0,
+  inputLevel = 0,
+  presenterGender = "male",
+  language = "en",
   getMicStream,
   getAiOutputStream,
   latestTranscripts,
@@ -303,6 +334,12 @@ export function useConversationRecorder({
   const timerRef = useRef<number | null>(null);
   const startedAtRef = useRef<number>(0);
 
+  // Loaded presenter sprite cache so recorded video renders real talking/blinking human frames
+  const frameSetRef = useRef<{ key: string; set: LoadedFrameSet } | null>(null);
+  const smoothOutRef = useRef(0);
+  const nextBlinkAtRef = useRef(Date.now() + 3000);
+  const blinkEndAtRef = useRef(0);
+
   const stateRef = useRef({
     showSimliVideo,
     activeFeed,
@@ -311,6 +348,10 @@ export function useConversationRecorder({
     includeUserVideo,
     isSpeaking,
     isMicActive,
+    outputLevel,
+    inputLevel,
+    presenterGender,
+    language,
     latestTranscripts,
     presenterName,
   });
@@ -324,6 +365,10 @@ export function useConversationRecorder({
       includeUserVideo,
       isSpeaking,
       isMicActive,
+      outputLevel,
+      inputLevel,
+      presenterGender,
+      language,
       latestTranscripts,
       presenterName,
     };
@@ -335,6 +380,10 @@ export function useConversationRecorder({
     includeUserVideo,
     isSpeaking,
     isMicActive,
+    outputLevel,
+    inputLevel,
+    presenterGender,
+    language,
     latestTranscripts,
     presenterName,
   ]);
@@ -409,10 +458,44 @@ export function useConversationRecorder({
       const s = stateRef.current;
       const nowMs = Date.now();
       const simliVideo = simliVideoRef.current;
+      const pipVideo = pipVideoRef.current;
+
+      // Ensure active presenter's 4 talking/blinking sprite images are loaded
+      const spriteKey = `${s.presenterName}:${s.presenterGender}`;
+      if (!frameSetRef.current || frameSetRef.current.key !== spriteKey) {
+        frameSetRef.current = {
+          key: spriteKey,
+          set: loadFrameSet(s.presenterName, s.presenterGender),
+        };
+      }
+
+      // Smooth audio envelope synced directly to speaker output
+      const rawOut = Math.max(0, Math.min(1, s.outputLevel));
+      const coeff = rawOut > smoothOutRef.current ? 0.55 : 0.3;
+      smoothOutRef.current += (rawOut - smoothOutRef.current) * coeff;
+      if (smoothOutRef.current < 0.008) smoothOutRef.current = 0;
+      const env = smoothOutRef.current;
+
+      // Natural blink scheduling
+      if (nowMs >= nextBlinkAtRef.current) {
+        blinkEndAtRef.current = nowMs + 140;
+        nextBlinkAtRef.current = nowMs + 2800 + Math.floor(Math.random() * 2500);
+      }
+      const isBlinking = nowMs < blinkEndAtRef.current && env < 0.06;
+
+      // Background base
+      ctx.fillStyle = "#0B1115";
+      ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
+
+      // ────────────────────────────────────────────────────────────
+      // LEFT PANEL (0..640): AI Presenter (Live Simli OR talking/blinking studio avatar)
+      // ────────────────────────────────────────────────────────────
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, HALF_W, CANVAS_HEIGHT);
+      ctx.clip();
 
       if (s.showSimliVideo && simliVideo && simliVideo.videoWidth > 0) {
-        ctx.fillStyle = "#161B20";
-        ctx.fillRect(0, 0, CANVAS_WIDTH, CANVAS_HEIGHT);
         drawCoverImage(
           ctx,
           simliVideo,
@@ -420,67 +503,107 @@ export function useConversationRecorder({
           simliVideo.videoHeight,
           0,
           0,
-          CANVAS_WIDTH,
+          HALF_W,
           CANVAS_HEIGHT,
-          0.2
+          0.18
         );
       } else {
-        drawVoiceStudioBackground(
-          ctx,
-          s.presenterName,
-          s.isSpeaking,
-          s.isMicActive,
-          nowMs
-        );
+        const set = frameSetRef.current.set;
+        const chosen = isBlinking
+          ? set.blink
+          : env >= 0.22
+            ? set.open
+            : env >= 0.055
+              ? set.mid
+              : set.closed;
+        const img =
+          chosen.complete && chosen.naturalWidth > 0 ? chosen : set.closed;
+
+        if (img.complete && img.naturalWidth > 0) {
+          // Subtle live head motion driven strictly by speaking energy
+          const scale = env > 0.03 ? 1.02 + env * 0.024 : 1.01;
+          const liftY = env > 0.03 ? -env * 4 : Math.sin(nowMs / 1800) * 1.5;
+          const drawW = HALF_W * scale;
+          const drawH = CANVAS_HEIGHT * scale;
+          const dx = (HALF_W - drawW) / 2;
+          const dy = (CANVAS_HEIGHT - drawH) / 2 + liftY;
+          drawCoverImage(
+            ctx,
+            img,
+            img.naturalWidth,
+            img.naturalHeight,
+            dx,
+            dy,
+            drawW,
+            drawH,
+            0.18
+          );
+        } else {
+          drawUserPlaceholderPanel(
+            ctx,
+            0,
+            0,
+            HALF_W,
+            CANVAS_HEIGHT,
+            s.presenterName,
+            "FrontDesk AI Presenter",
+            env,
+            env > 0.03,
+            nowMs
+          );
+        }
       }
-
-      // Subtle bottom scrim for captions
-      const scrim = ctx.createLinearGradient(0, CANVAS_HEIGHT - 220, 0, CANVAS_HEIGHT);
-      scrim.addColorStop(0, "rgba(0,0,0,0)");
-      scrim.addColorStop(1, "rgba(0,0,0,0.68)");
-      ctx.fillStyle = scrim;
-      ctx.fillRect(0, CANVAS_HEIGHT - 220, CANVAS_WIDTH, 220);
-
-      // Top-left FrontDesk Live indicator badge
-      ctx.save();
-      drawRoundedRect(ctx, 28, 24, 248, 40, 20);
-      ctx.fillStyle = "rgba(15, 23, 42, 0.72)";
-      ctx.fill();
-      ctx.fillStyle = "#14B8A6";
-      ctx.beginPath();
-      ctx.arc(52, 44, 6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = "#FFFFFF";
-      ctx.font = "600 15px system-ui, -apple-system, sans-serif";
-      ctx.fillText(`FrontDesk AI · ${s.presenterName}`, 68, 49);
       ctx.restore();
 
-      // Top-right user PiP (only include webcam face if user opted in; screen share still respects privacyBlur)
-      const pipVideo = pipVideoRef.current;
-      const canShowPip =
-        (s.activeFeed === "screen" || (s.activeFeed === "webcam" && s.includeUserVideo)) &&
+      // ────────────────────────────────────────────────────────────
+      // RIGHT PANEL (640..1280): User Webcam / Screen Share (50/50 split-screen!)
+      // ────────────────────────────────────────────────────────────
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(HALF_W, 0, HALF_W, CANVAS_HEIGHT);
+      ctx.clip();
+
+      const hasScreen =
+        s.activeFeed === "screen" && pipVideo && pipVideo.videoWidth > 0;
+      const hasUserWebcam =
+        s.activeFeed === "webcam" &&
+        s.includeUserVideo &&
         pipVideo &&
         pipVideo.videoWidth > 0;
-      if (canShowPip) {
-        const pipW = 280;
-        const pipH = Math.round(pipW * (9 / 16));
-        const pipX = CANVAS_WIDTH - pipW - 28;
-        const pipY = 24;
 
-        ctx.save();
-        drawRoundedRect(ctx, pipX, pipY, pipW, pipH, 16);
-        ctx.clip();
-        ctx.fillStyle = "#0B0F13";
-        ctx.fillRect(pipX, pipY, pipW, pipH);
-
-        if (s.privacyBlur && s.activeFeed === "screen") {
-          ctx.fillStyle = "rgba(15,23,42,0.92)";
-          ctx.fillRect(pipX, pipY, pipW, pipH);
-          ctx.fillStyle = "#FCD34D";
-          ctx.font = "600 14px system-ui, sans-serif";
-          ctx.fillText("Screen hidden (Privacy Blur)", pipX + 42, pipY + pipH / 2);
-        } else if (s.activeFeed === "webcam" && s.cameraFacing === "user") {
-          ctx.translate(pipX + pipW, pipY);
+      if (hasScreen) {
+        if (s.privacyBlur) {
+          drawUserPlaceholderPanel(
+            ctx,
+            HALF_W,
+            0,
+            HALF_W,
+            CANVAS_HEIGHT,
+            "Screen Hidden",
+            "Privacy Blur is turned on",
+            s.inputLevel,
+            s.isMicActive,
+            nowMs
+          );
+        } else {
+          ctx.fillStyle = "#080C10";
+          ctx.fillRect(HALF_W, 0, HALF_W, CANVAS_HEIGHT);
+          drawCoverImage(
+            ctx,
+            pipVideo,
+            pipVideo.videoWidth,
+            pipVideo.videoHeight,
+            HALF_W,
+            0,
+            HALF_W,
+            CANVAS_HEIGHT,
+            0.5
+          );
+        }
+      } else if (hasUserWebcam) {
+        if (s.cameraFacing === "user") {
+          ctx.save();
+          ctx.translate(CANVAS_WIDTH, 0);
           ctx.scale(-1, 1);
           drawCoverImage(
             ctx,
@@ -489,62 +612,128 @@ export function useConversationRecorder({
             pipVideo.videoHeight,
             0,
             0,
-            pipW,
-            pipH,
-            0.3
+            HALF_W,
+            CANVAS_HEIGHT,
+            0.22
           );
+          ctx.restore();
         } else {
           drawCoverImage(
             ctx,
             pipVideo,
             pipVideo.videoWidth,
             pipVideo.videoHeight,
-            pipX,
-            pipY,
-            pipW,
-            pipH,
-            0.3
+            HALF_W,
+            0,
+            HALF_W,
+            CANVAS_HEIGHT,
+            0.22
           );
         }
-        ctx.restore();
-
-        ctx.save();
-        drawRoundedRect(ctx, pipX, pipY, pipW, pipH, 16);
-        ctx.strokeStyle = "rgba(255,255,255,0.65)";
-        ctx.lineWidth = 2;
-        ctx.stroke();
-        ctx.restore();
+      } else {
+        drawUserPlaceholderPanel(
+          ctx,
+          HALF_W,
+          0,
+          HALF_W,
+          CANVAS_HEIGHT,
+          "You",
+          s.activeFeed === "webcam"
+            ? "Face hidden · Tap “include face” during call"
+            : s.isMicActive
+              ? "Voice live"
+              : "Audio only",
+          s.inputLevel,
+          s.isMicActive,
+          nowMs
+        );
       }
+      ctx.restore();
 
-      // Live burned-in transcript caption bar at bottom
+      // Clean subtle vertical center seam
+      ctx.fillStyle = "rgba(255, 255, 255, 0.22)";
+      ctx.fillRect(HALF_W - 1, 0, 2, CANVAS_HEIGHT);
+
+      // Gentle dark gradient scrims for crisp readable overlays
+      const topScrim = ctx.createLinearGradient(0, 0, 0, 110);
+      topScrim.addColorStop(0, "rgba(0, 0, 0, 0.55)");
+      topScrim.addColorStop(1, "rgba(0, 0, 0, 0)");
+      ctx.fillStyle = topScrim;
+      ctx.fillRect(0, 0, CANVAS_WIDTH, 110);
+
+      const bottomScrim = ctx.createLinearGradient(
+        0,
+        CANVAS_HEIGHT - 190,
+        0,
+        CANVAS_HEIGHT
+      );
+      bottomScrim.addColorStop(0, "rgba(0, 0, 0, 0)");
+      bottomScrim.addColorStop(1, "rgba(0, 0, 0, 0.65)");
+      ctx.fillStyle = bottomScrim;
+      ctx.fillRect(0, CANVAS_HEIGHT - 190, CANVAS_WIDTH, 190);
+
+      // Top-left clean FrontDesk branding + language tag
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.95)";
+      ctx.font = "800 22px system-ui, -apple-system, sans-serif";
+      ctx.fillText("FrontDesk", 26, 44);
+
+      const langLabel =
+        s.language === "rw"
+          ? "KINYARWANDA"
+          : s.language === "fr"
+            ? "FRANÇAIS"
+            : "LIVE CALL";
+      ctx.font = "700 11px system-ui, -apple-system, sans-serif";
+      const badgeW = Math.max(84, ctx.measureText(langLabel).width + 20);
+      drawRoundedRect(ctx, 146, 25, badgeW, 24, 12);
+      ctx.fillStyle = "rgba(15, 23, 42, 0.68)";
+      ctx.fill();
+      ctx.strokeStyle = "rgba(255,255,255,0.22)";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = "#E2E8F0";
+      ctx.textAlign = "center";
+      ctx.fillText(langLabel, 146 + badgeW / 2, 41);
+      ctx.textAlign = "left";
+      ctx.restore();
+
+      // Subtle bottom-left site watermark (matches reference composition)
+      ctx.save();
+      ctx.fillStyle = "rgba(255,255,255,0.72)";
+      ctx.font = "600 14px system-ui, -apple-system, sans-serif";
+      ctx.fillText("frontdeskairwanda.vercel.app", 26, CANVAS_HEIGHT - 22);
+      ctx.restore();
+
+      // ────────────────────────────────────────────────────────────
+      // High-contrast burned-in live captions (lower-left highlight style!)
+      // Tightly wrapped dark strip with vibrant mint-green text for AI, white for User
+      // ────────────────────────────────────────────────────────────
       const lastEntry = [...s.latestTranscripts]
         .reverse()
-        .find((t) => t.speaker === "assistant" || t.speaker === "user");
+        .find((t) => (t.speaker === "assistant" || t.speaker === "user") && t.text.trim().length > 0);
+
       if (lastEntry?.text) {
-        const boxW = CANVAS_WIDTH - 96;
-        const boxX = 48;
-        const boxH = 92;
-        const boxY = CANVAS_HEIGHT - boxH - 28;
         ctx.save();
-        drawRoundedRect(ctx, boxX, boxY, boxW, boxH, 20);
-        ctx.fillStyle = "rgba(255,255,255,0.92)";
-        ctx.fill();
+        ctx.font = "700 32px system-ui, -apple-system, sans-serif";
+        const maxCapWidth = HALF_W + 140;
+        const lines = getTailCaptionLines(ctx, lastEntry.text, maxCapWidth, 2);
+        const lineHeight = 46;
+        const padX = 16;
+        const startX = 28;
+        const baseY = CANVAS_HEIGHT - 68 - (lines.length - 1) * lineHeight;
 
-        ctx.fillStyle = lastEntry.speaker === "assistant" ? "#0F766E" : "#334155";
-        ctx.font = "700 14px system-ui, -apple-system, sans-serif";
-        ctx.fillText(
-          lastEntry.speaker === "assistant"
-            ? `${s.presenterName} (AI)${s.isSpeaking ? " · Speaking" : ""}`
-            : "You",
-          boxX + 22,
-          boxY + 26
-        );
+        const textColor = lastEntry.speaker === "assistant" ? "#22E55C" : "#FFFFFF";
+        const bgColor = "rgba(15, 20, 24, 0.86)";
 
-        ctx.fillStyle = "#0F172A";
-        ctx.font = "500 18px system-ui, -apple-system, sans-serif";
-        const lines = wrapText(ctx, lastEntry.text, boxW - 44, 2);
         lines.forEach((line, idx) => {
-          ctx.fillText(line, boxX + 22, boxY + 53 + idx * 24);
+          const textW = ctx.measureText(line).width;
+          const y = baseY + idx * lineHeight;
+          drawRoundedRect(ctx, startX - padX + 4, y - 34, textW + padX * 2, 44, 6);
+          ctx.fillStyle = bgColor;
+          ctx.fill();
+          ctx.fillStyle = textColor;
+          ctx.fillText(line, startX + 4, y);
         });
         ctx.restore();
       }
@@ -611,7 +800,7 @@ export function useConversationRecorder({
     try {
       const recorder = new MediaRecorder(
         mixedStream,
-        mimeType ? { mimeType, videoBitsPerSecond: 2_500_000 } : undefined
+        mimeType ? { mimeType, videoBitsPerSecond: 3_000_000 } : undefined
       );
       recorderRef.current = recorder;
 

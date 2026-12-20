@@ -48,6 +48,7 @@ interface UseLiveSessionOptions {
   returningUserContext?: ReturningUserContext;
   dataSaver: boolean;
   apiSettings: ApiSettingsConfig;
+  hasIjwiLabServerKey?: boolean;
   isSimliActive: boolean;
   onStartSimli: () => Promise<boolean>;
   onSendSimliPcm16: (pcm16: Uint8Array) => boolean;
@@ -79,6 +80,7 @@ export function useLiveSession({
   returningUserContext,
   dataSaver,
   apiSettings,
+  hasIjwiLabServerKey = false,
   isSimliActive,
   onStartSimli,
   onSendSimliPcm16,
@@ -129,8 +131,15 @@ export function useLiveSession({
   const dataSaverRef = useRef(dataSaver);
   const isSimliActiveRef = useRef(isSimliActive);
   const ijwiKeyRef = useRef(apiSettings.ijwiLabApiKeyOverride);
+  const hasIjwiLabServerKeyRef = useRef(hasIjwiLabServerKey);
   const voiceNameRef = useRef(apiSettings.voiceName);
   const connectingPromiseRef = useRef<Promise<WebSocket> | null>(null);
+
+  // Audio-locked live subtitle reveal queue (keeps captions paced to real speaker audio)
+  const pendingCaptionRef = useRef<string>("");
+  const captionTurnDoneRef = useRef<boolean>(false);
+  const captionCharAccumRef = useRef<number>(0);
+  const lastCaptionTickRef = useRef<number>(0);
 
   // Parallel-fetch, ordered-playback pipeline for Kinyarwanda IjwiLab TTS
   const rwTextBufferRef = useRef<string>("");
@@ -185,6 +194,7 @@ export function useLiveSession({
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
     ijwiKeyRef.current = apiSettings.ijwiLabApiKeyOverride;
+    hasIjwiLabServerKeyRef.current = hasIjwiLabServerKey;
     if (voiceNameRef.current !== apiSettings.voiceName) {
       voiceNameRef.current = apiSettings.voiceName;
       // Clear cached micro-ack so next Kinyarwanda ack matches new voice gender
@@ -214,7 +224,8 @@ export function useLiveSession({
     }
 
     const ijwiDisabled =
-      rwDisabledKeyRef.current !== null && rwDisabledKeyRef.current === nextKey;
+      (!nextKey && !hasIjwiLabServerKey) ||
+      (rwDisabledKeyRef.current !== null && rwDisabledKeyRef.current === nextKey);
     if (language === "rw" && !ijwiDisabled) {
       setVoiceRouteMode("simli-ijwilab");
     } else if (isSimliActive) {
@@ -235,6 +246,7 @@ export function useLiveSession({
     isSimliActive,
     apiSettings.ijwiLabApiKeyOverride,
     apiSettings.voiceName,
+    hasIjwiLabServerKey,
   ]);
 
   useEffect(() => {
@@ -267,26 +279,13 @@ export function useLiveSession({
     onSupportTicket,
   ]);
 
-  useEffect(() => {
-    let rafId = 0;
-    let lastSuspendedCheck = 0;
-    const tick = (now: number) => {
-      if (playerRef.current) {
-        setOutputLevel(playerRef.current.getOutputLevel());
-        if (now - lastSuspendedCheck > 400) {
-          lastSuspendedCheck = now;
-          const suspended = playerRef.current.isContextSuspended();
-          setIsAudioSuspended((prev) => (prev === suspended ? prev : suspended));
-        }
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, []);
+
 
   const isIjwiDisabledForCurrentKey = useCallback(() => {
     const currentKey = ijwiKeyRef.current.trim();
+    if (!currentKey && !hasIjwiLabServerKeyRef.current) {
+      return true;
+    }
     return rwDisabledKeyRef.current !== null && rwDisabledKeyRef.current === currentKey;
   }, []);
 
@@ -417,6 +416,84 @@ export function useLiveSession({
       prev.map((entry) => (entry.isFinal ? entry : { ...entry, isFinal: true }))
     );
   }, []);
+
+  // Drive outputLevel + audio-locked subtitle reveal strictly from the real playback clock
+  useEffect(() => {
+    let rafId = 0;
+    let lastSuspendedCheck = 0;
+    const tick = (now: number) => {
+      const dtSec =
+        lastCaptionTickRef.current > 0
+          ? Math.min(0.1, (now - lastCaptionTickRef.current) / 1000)
+          : 0;
+      lastCaptionTickRef.current = now;
+
+      const player = playerRef.current;
+      if (player) {
+        setOutputLevel(player.getOutputLevel());
+        if (now - lastSuspendedCheck > 400) {
+          lastSuspendedCheck = now;
+          const suspended = player.isContextSuspended();
+          setIsAudioSuspended((prev) => (prev === suspended ? prev : suspended));
+        }
+      }
+
+      const pending = pendingCaptionRef.current;
+      if (pending.length > 0) {
+        const playingNow = Boolean(player?.isActuallyPlaying());
+        const simliActive = isSimliActiveRef.current;
+
+        if (playingNow || simliActive) {
+          const remainingSec = playingNow
+            ? player?.getRemainingPlaybackSec() ?? 0
+            : 0;
+          // Match exact spoken rate when audio duration is known; clamp safely to human pace
+          const charsPerSec =
+            playingNow && remainingSec > 0.12
+              ? Math.min(22, Math.max(9.5, pending.length / remainingSec))
+              : 14;
+
+          captionCharAccumRef.current += dtSec * charsPerSec;
+          const count = Math.floor(captionCharAccumRef.current);
+          if (count > 0) {
+            // Snap cleanly to the nearest word boundary when close so words never tear awkwardly
+            let cut = Math.min(count, pending.length);
+            if (cut < pending.length) {
+              const nextSpace = pending.indexOf(" ", cut);
+              if (nextSpace !== -1 && nextSpace - cut <= 6) {
+                cut = nextSpace + 1;
+              }
+            }
+            const slice = pending.slice(0, cut);
+            pendingCaptionRef.current = pending.slice(cut);
+            captionCharAccumRef.current = Math.max(
+              0,
+              captionCharAccumRef.current - cut
+            );
+            appendTranscript("assistant", slice);
+          }
+        } else if (captionTurnDoneRef.current && !player?.isPlaying()) {
+          // Audio finished playing completely — reveal any final trailing chars cleanly
+          pendingCaptionRef.current = "";
+          captionCharAccumRef.current = 0;
+          captionTurnDoneRef.current = false;
+          appendTranscript("assistant", pending);
+          finalizeActiveTranscripts();
+        }
+      } else if (
+        captionTurnDoneRef.current &&
+        !player?.isPlaying() &&
+        !isSimliActiveRef.current
+      ) {
+        captionTurnDoneRef.current = false;
+        finalizeActiveTranscripts();
+      }
+
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [appendTranscript, finalizeActiveTranscripts]);
 
   const playGeminiNativeChunks = useCallback((chunks: string[]) => {
     for (const base64 of chunks) {
@@ -855,7 +932,6 @@ export function useLiveSession({
               setStatus(msg.status);
               break;
             case "audio":
-              setStatus("explaining");
               if (
                 languageRef.current === "rw" &&
                 !rwTurnFailedRef.current &&
@@ -863,6 +939,7 @@ export function useLiveSession({
               ) {
                 rwFallbackAudioQueueRef.current.push(msg.data);
               } else {
+                setStatus("explaining");
                 playGeminiNativeChunks([msg.data]);
               }
               break;
@@ -872,7 +949,9 @@ export function useLiveSession({
               lastSpeechAtRef.current = Date.now();
               break;
             case "outputTranscript":
-              appendTranscript("assistant", msg.text);
+              // Pace visible subtitles to the real audio playback clock instead of dumping early
+              pendingCaptionRef.current += msg.text;
+              captionTurnDoneRef.current = false;
               hasAssistantSpokenRef.current = true;
               if (languageRef.current === "rw" && !isIjwiDisabledForCurrentKey()) {
                 rwTextBufferRef.current += msg.text;
@@ -884,6 +963,9 @@ export function useLiveSession({
               rwTextBufferRef.current = "";
               rwFallbackAudioQueueRef.current = [];
               rwTurnFailedRef.current = false;
+              pendingCaptionRef.current = "";
+              captionCharAccumRef.current = 0;
+              captionTurnDoneRef.current = false;
               silenceCheckCountRef.current = 0;
               playerRef.current?.interrupt();
               callbacksRef.current.onClearSimliBuffer();
@@ -891,9 +973,9 @@ export function useLiveSession({
               setStatus("listening");
               break;
             case "turnComplete":
-              finalizeActiveTranscripts();
+              captionTurnDoneRef.current = true;
               lastAssistantTurnEndedAtRef.current = Date.now();
-              if (languageRef.current === "rw") {
+              if (languageRef.current === "rw" && !isIjwiDisabledForCurrentKey()) {
                 flushReadyRwSentences(true);
                 rwPlaybackChainRef.current = rwPlaybackChainRef.current.then(() => {
                   rwTurnFailedRef.current = false;
@@ -901,6 +983,14 @@ export function useLiveSession({
                 });
               }
               if (!playerRef.current?.isPlaying()) {
+                if (pendingCaptionRef.current.length > 0 && !isSimliActiveRef.current) {
+                  const leftover = pendingCaptionRef.current;
+                  pendingCaptionRef.current = "";
+                  captionCharAccumRef.current = 0;
+                  captionTurnDoneRef.current = false;
+                  appendTranscript("assistant", leftover);
+                }
+                finalizeActiveTranscripts();
                 setStatus("listening");
               }
               break;
@@ -1118,6 +1208,9 @@ export function useLiveSession({
   }, [isConnected, proactivity, sendSilentCue]);
 
   const clearTranscripts = useCallback(() => {
+    pendingCaptionRef.current = "";
+    captionCharAccumRef.current = 0;
+    captionTurnDoneRef.current = false;
     setTranscripts([]);
   }, []);
 

@@ -394,6 +394,7 @@ export default function App() {
     returningUserContext: userMemory.returningUserContext,
     dataSaver,
     apiSettings,
+    hasIjwiLabServerKey: Boolean(configStatus?.hasIjwiLabKey),
     isSimliActive: simli.isSimliActive,
     onStartSimli: simli.startSimli,
     onSendSimliPcm16: simli.sendPcm16Audio,
@@ -409,9 +410,12 @@ export default function App() {
     onSupportTicket: handleSupportTicket,
   });
 
-  const activePresenterName =
-    PRESET_SIMLI_FACES.find((f) => f.id === apiSettings.simliFaceId)?.name ??
-    "FrontDesk";
+  const activePresenterObj = PRESET_SIMLI_FACES.find(
+    (f) => f.id === apiSettings.simliFaceId
+  );
+  const activePresenterName = activePresenterObj?.name ?? "FrontDesk";
+  const activePresenterGender: "male" | "female" =
+    activePresenterObj?.gender ?? "male";
 
   const recorder = useConversationRecorder({
     simliVideoRef: simli.videoRef,
@@ -423,8 +427,12 @@ export default function App() {
     cameraFacing,
     privacyBlur,
     includeUserVideo: recordUserFace,
-    isSpeaking: simli.simliSpeaking || live.status === "explaining",
+    isSpeaking: simli.simliSpeaking || live.outputLevel >= 0.03,
     isMicActive: live.isMicActive,
+    outputLevel: live.outputLevel,
+    inputLevel: live.inputLevel,
+    presenterGender: activePresenterGender,
+    language,
     getMicStream: live.getMicMediaStream,
     getAiOutputStream: live.getOutputMediaStream,
     latestTranscripts: live.transcripts,
