@@ -60,13 +60,10 @@ import {
 const PORT = Number(process.env.PORT || 3000);
 const isProduction = process.env.NODE_ENV === "production";
 
-const DEFAULT_SIMLI_API_KEY =
-  process.env.SIMLI_API_KEY || "uorixy7rq56rh5hkvcpecikyzaul3k56";
+const DEFAULT_SIMLI_API_KEY = (process.env.SIMLI_API_KEY || "").trim();
 const DEFAULT_SIMLI_FACE_ID =
   process.env.SIMLI_FACE_ID || "a36d66df-a23d-4569-996b-d0e990019857";
-const DEFAULT_IJWILAB_API_KEY =
-  process.env.IJWILAB_API_KEY ||
-  "ijw_b05943b439202dd3439383fb3faa0e62a44934f669c5c37e";
+const DEFAULT_IJWILAB_API_KEY = (process.env.IJWILAB_API_KEY || "").trim();
 
 const IJWILAB_ALLOWED_HOSTS = new Set(["ijwilab.com", "www.ijwilab.com"]);
 
@@ -1240,7 +1237,10 @@ async function startServer() {
             : 768;
 
       if (!apiKey) {
-        res.status(400).json({ error: "Simli API key is required." });
+        res.status(400).json({
+          error:
+            "Simli API key is missing. Add a valid SIMLI_API_KEY in Settings > Secrets (or in the in-app API settings) to enable the live human presenter.",
+        });
         return;
       }
 
@@ -1265,8 +1265,25 @@ async function startServer() {
         iceServers,
       });
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to initialize Simli session.";
+      let detail = "";
+      if (err instanceof Error) {
+        detail = err.message;
+      } else if (err && typeof err === "object") {
+        const record = err as { detail?: unknown; message?: unknown; error?: unknown };
+        detail = String(record.detail ?? record.message ?? record.error ?? "");
+      } else if (typeof err === "string") {
+        detail = err;
+      }
+      let message = "Failed to initialize Simli session.";
+      if (detail.includes("INVALID_API_KEY")) {
+        message =
+          "Simli API key was rejected or expired. Please update SIMLI_API_KEY in Settings > Secrets (or in the in-app API settings) to restore the live human face.";
+      } else if (detail.toLowerCase().includes("quota") || detail.toLowerCase().includes("credit") || detail.toLowerCase().includes("balance")) {
+        message =
+          "Simli account credits are exhausted. Please top up Simli or use another key in Settings > Secrets.";
+      } else if (detail) {
+        message = `Simli session error: ${detail}`;
+      }
       res.status(502).json({ error: message });
     }
   });
