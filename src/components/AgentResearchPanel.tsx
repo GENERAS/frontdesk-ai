@@ -113,7 +113,7 @@ export function AgentResearchPanel({
                   : "e.g. Open IT jobs or scholarships in Rwanda 2026..."
             }
             aria-label="Search current opportunities or official info"
-            className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
+            className="flex-1 min-h-[44px] px-3 rounded-xl border border-slate-300 bg-white text-base sm:text-xs text-slate-900 placeholder:text-slate-400 focus:border-teal-600 focus:outline-none"
           />
           <button
             type="submit"

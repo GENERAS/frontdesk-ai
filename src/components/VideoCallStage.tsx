@@ -23,6 +23,7 @@ import {
   MicOff,
   Monitor,
   MonitorOff,
+  MoreVertical,
   Pause,
   Phone,
   PhoneOff,
@@ -354,6 +355,7 @@ export function VideoCallStage({
   const [textInput, setTextInput] = useState("");
   const [activeTab, setActiveTab] = useState<CompanionTab>("missions");
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -480,7 +482,7 @@ export function VideoCallStage({
                 onToggleBlackboard();
               }
             }}
-            className={`min-h-[38px] px-1.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors whitespace-nowrap ${
+            className={`min-h-[44px] lg:min-h-[38px] px-1.5 py-1.5 rounded-xl text-xs lg:text-[11px] font-semibold transition-colors whitespace-nowrap ${
               activeTab === tab.id
                 ? "bg-white text-slate-900 shadow-xs"
                 : "text-slate-600 hover:text-slate-900"
@@ -1033,7 +1035,7 @@ export function VideoCallStage({
                       ? "Écrivez ici..."
                       : "Type a quick note..."
                 }
-                className="flex-1 min-h-[44px] px-3.5 py-2 text-xs sm:text-sm bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-teal-600 focus:outline-none"
+                className="flex-1 min-h-[46px] sm:min-h-[44px] px-3.5 py-2 text-base sm:text-sm bg-slate-50 border border-slate-300 rounded-xl text-slate-900 placeholder:text-slate-500 focus:bg-white focus:border-teal-600 focus:outline-none"
               />
               <button
                 type="submit"
@@ -1138,8 +1140,8 @@ export function VideoCallStage({
         <div className="absolute inset-x-0 top-0 h-28 bg-gradient-to-b from-black/45 via-black/15 to-transparent pointer-events-none" />
         <div className="absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-black/55 via-black/20 to-transparent pointer-events-none" />
 
-        {/* Minimal Floating Top Chrome */}
-        <header className="relative z-20 safe-top px-3.5 sm:px-5 pb-2 flex items-center justify-between gap-2">
+        {/* Minimal Floating Top Chrome (Responsive: zero overflow on 360px phones) */}
+        <header className="relative z-30 safe-top px-3.5 sm:px-5 pb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
             <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white drop-shadow-xs whitespace-nowrap shrink-0">
               FrontDesk
@@ -1148,10 +1150,11 @@ export function VideoCallStage({
               <span
                 role="status"
                 aria-live="polite"
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white/95 text-[11px] font-medium tracking-wide whitespace-nowrap shrink-0 tabular-nums"
+                className="inline-flex items-center gap-1.5 px-2 sm:px-2.5 py-0.5 rounded-full bg-black/45 backdrop-blur-md border border-white/20 text-white/95 text-[11px] font-medium tracking-wide whitespace-nowrap shrink-0 tabular-nums"
               >
                 <span className="w-1.5 h-1.5 rounded-full bg-teal-300" />
-                <span>Saving locally · {formatRecTime(recordingSeconds)}</span>
+                <span className="hidden sm:inline">Saving locally · </span>
+                <span>{formatRecTime(recordingSeconds)}</span>
               </span>
             ) : (
               <span className="hidden sm:inline text-xs font-medium text-white/85 whitespace-nowrap truncate">
@@ -1160,12 +1163,12 @@ export function VideoCallStage({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             {/* Compact Language Switcher */}
             <div
               role="group"
               aria-label="Language"
-              className="flex items-center p-1 rounded-full bg-black/35 backdrop-blur-md border border-white/20"
+              className="flex items-center p-0.5 sm:p-1 rounded-full bg-black/35 backdrop-blur-md border border-white/20"
             >
               {LANGUAGES.map((lang) => (
                 <button
@@ -1174,7 +1177,7 @@ export function VideoCallStage({
                   onClick={() => onLanguageChange(lang.code)}
                   aria-pressed={language === lang.code}
                   aria-label={lang.label}
-                  className={`min-h-[34px] px-2.5 sm:px-3 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[36px] sm:min-h-[34px] px-2.5 sm:px-3 rounded-full text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     language === lang.code
                       ? "bg-white text-slate-900"
                       : "text-white/85 hover:text-white"
@@ -1185,79 +1188,192 @@ export function VideoCallStage({
               ))}
             </div>
 
-            {typeof window !== "undefined" && window.self !== window.top && (
-              <a
-                href={window.location.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Open in new tab for live screen sharing"
-                title="Open in new tab for live screen sharing"
-                className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
-              >
-                <ExternalLink className="w-4 h-4" aria-hidden="true" />
-              </a>
-            )}
+            {/* Desktop Inline Utility Buttons */}
+            <div className="hidden md:flex items-center gap-2 shrink-0">
+              {typeof window !== "undefined" && window.self !== window.top && (
+                <a
+                  href={window.location.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Open in new tab for live screen sharing"
+                  title="Open in new tab for live screen sharing"
+                  className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+                >
+                  <ExternalLink className="w-4 h-4" aria-hidden="true" />
+                </a>
+              )}
 
-            {onOpenShare && (
+              {onOpenShare && (
+                <button
+                  type="button"
+                  onClick={onOpenShare}
+                  aria-label="Share FrontDesk Rwanda"
+                  title="Share FrontDesk Rwanda"
+                  className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+                >
+                  <Share2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+
+              {onOpenMemory && (
+                <button
+                  type="button"
+                  onClick={onOpenMemory}
+                  aria-label="Memory, privacy, and account"
+                  title="Memory & Privacy"
+                  className="relative min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+                >
+                  <Brain className="w-4 h-4" aria-hidden="true" />
+                  {isSignedIn && (
+                    <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-teal-300 ring-2 ring-slate-900" />
+                  )}
+                </button>
+              )}
+
+              {onOpenCompanyHub && (
+                <button
+                  type="button"
+                  onClick={onOpenCompanyHub}
+                  aria-label="FrontDesk Technology company info, project enquiry, and support"
+                  title="Company Info, Enquiry & Support"
+                  className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+                >
+                  <Building2 className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={onOpenShare}
-                aria-label="Share FrontDesk Rwanda"
-                title="Share FrontDesk Rwanda"
+                onClick={onOpenAccessibility}
+                aria-label="Accessibility and privacy preferences"
+                title="Accessibility & Privacy"
                 className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
               >
-                <Share2 className="w-4 h-4" aria-hidden="true" />
+                <Accessibility className="w-4 h-4" aria-hidden="true" />
               </button>
-            )}
 
-            {onOpenMemory && (
+              {onOpenSettings && (
+                <button
+                  type="button"
+                  onClick={onOpenSettings}
+                  aria-label="API and presenter settings"
+                  title="Owner Settings"
+                  className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+                >
+                  <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {/* Mobile Compact Quick Menu Button (prevents top bar overflow) */}
+            <div className="relative md:hidden">
               <button
                 type="button"
-                onClick={onOpenMemory}
-                aria-label="Memory, privacy, and account"
-                title="Memory & Privacy"
-                className="relative min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+                onClick={() => setMobileMenuOpen((prev) => !prev)}
+                aria-expanded={mobileMenuOpen}
+                aria-label="More options"
+                className="min-h-[44px] min-w-[44px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/55 flex items-center justify-center transition-colors shrink-0"
               >
-                <Brain className="w-4 h-4" aria-hidden="true" />
-                {isSignedIn && (
-                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-teal-300 ring-2 ring-slate-900" />
+                {mobileMenuOpen ? (
+                  <X className="w-5 h-5" aria-hidden="true" />
+                ) : (
+                  <MoreVertical className="w-5 h-5" aria-hidden="true" />
                 )}
               </button>
-            )}
 
-            {onOpenCompanyHub && (
-              <button
-                type="button"
-                onClick={onOpenCompanyHub}
-                aria-label="FrontDesk Technology company info, project enquiry, and support"
-                title="Company Info, Enquiry & Support"
-                className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
-              >
-                <Building2 className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={onOpenAccessibility}
-              aria-label="Accessibility and privacy preferences"
-              title="Accessibility & Privacy"
-              className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
-            >
-              <Accessibility className="w-4 h-4" aria-hidden="true" />
-            </button>
-
-            {onOpenSettings && (
-              <button
-                type="button"
-                onClick={onOpenSettings}
-                aria-label="API and presenter settings"
-                title="Owner Settings"
-                className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
-              >
-                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-              </button>
-            )}
+              {mobileMenuOpen && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Close menu"
+                    onClick={() => setMobileMenuOpen(false)}
+                    className="fixed inset-0 z-30 cursor-default"
+                  />
+                  <div className="absolute right-0 top-[52px] z-40 w-56 rounded-2xl bg-white/95 backdrop-blur-xl border border-slate-200 shadow-2xl p-1.5 text-slate-900">
+                    {onOpenShare && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onOpenShare();
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 flex items-center gap-3 text-sm font-medium text-left"
+                      >
+                        <Share2 className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                        <span>Share FrontDesk</span>
+                      </button>
+                    )}
+                    {onOpenMemory && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onOpenMemory();
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 flex items-center justify-between gap-3 text-sm font-medium text-left"
+                      >
+                        <span className="flex items-center gap-3">
+                          <Brain className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                          <span>Memory &amp; Account</span>
+                        </span>
+                        {isSignedIn && (
+                          <span className="w-2 h-2 rounded-full bg-teal-600 shrink-0" />
+                        )}
+                      </button>
+                    )}
+                    {onOpenCompanyHub && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onOpenCompanyHub();
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 flex items-center gap-3 text-sm font-medium text-left"
+                      >
+                        <Building2 className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                        <span>Company &amp; Support</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileMenuOpen(false);
+                        onOpenAccessibility();
+                      }}
+                      className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 flex items-center gap-3 text-sm font-medium text-left"
+                    >
+                      <Accessibility className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                      <span>Accessibility</span>
+                    </button>
+                    {typeof window !== "undefined" && window.self !== window.top && (
+                      <a
+                        href={window.location.href}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => setMobileMenuOpen(false)}
+                        className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 flex items-center gap-3 text-sm font-medium text-left"
+                      >
+                        <ExternalLink className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                        <span>Open in New Tab</span>
+                      </a>
+                    )}
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileMenuOpen(false);
+                          onOpenSettings();
+                        }}
+                        className="w-full min-h-[44px] px-3 rounded-xl hover:bg-slate-100 flex items-center gap-3 text-sm font-medium text-left border-t border-slate-100 mt-1 pt-1"
+                      >
+                        <SlidersHorizontal className="w-4 h-4 text-slate-700 shrink-0" aria-hidden="true" />
+                        <span>Owner Settings</span>
+                      </button>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         </header>
 
@@ -1416,9 +1532,9 @@ export function VideoCallStage({
         <div className="relative z-20 safe-bottom px-3.5 sm:px-5 pt-2 flex flex-col items-center gap-2">
           {/* Active Creator / Video Nonstop Delivery Pill */}
           {isCallActive && contentFormat !== "conversation" && (
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-900/85 text-white text-[11px] font-semibold backdrop-blur-md border border-teal-400/30 shadow-md">
+            <div className="max-w-full inline-flex flex-wrap items-center justify-center gap-x-2 gap-y-1 px-3 py-1.5 rounded-2xl bg-teal-900/85 text-white text-[11px] font-semibold backdrop-blur-md border border-teal-400/30 shadow-md text-center">
               <span
-                className={`w-2 h-2 rounded-full ${
+                className={`w-2 h-2 rounded-full shrink-0 ${
                   creatorAutoPaused ? "bg-amber-300" : "bg-emerald-300 animate-pulse"
                 }`}
               />
@@ -1426,18 +1542,23 @@ export function VideoCallStage({
                 {contentFormat === "youtube"
                   ? "YouTube"
                   : contentFormat === "social"
-                    ? "Social Video"
+                    ? "Social"
                     : "Course"}
                 {longFormPlan && longFormPlan.sections.length > 0
                   ? ` · ${longFormPlan.sections.filter((s) => s.status === "completed").length}/${longFormPlan.sections.length}`
                   : ""}
-                {creatorAutoPaused ? " · Listening (paused)" : " · Nonstop · Always listening"}
+                <span className="hidden sm:inline">
+                  {creatorAutoPaused ? " · Listening (paused)" : " · Nonstop · Always listening"}
+                </span>
+                <span className="sm:hidden">
+                  {creatorAutoPaused ? " · Paused" : " · Listening"}
+                </span>
               </span>
               {onToggleCreatorPause && (
                 <button
                   type="button"
                   onClick={onToggleCreatorPause}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[10px] font-bold transition-colors"
+                  className="inline-flex items-center gap-1 min-h-[28px] px-2.5 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[11px] font-bold transition-colors"
                 >
                   {creatorAutoPaused ? (
                     <>
@@ -1457,9 +1578,9 @@ export function VideoCallStage({
                   type="button"
                   onClick={() => onContentFormatChange("conversation")}
                   aria-label="Exit nonstop video mode"
-                  className="text-white/75 hover:text-white pl-0.5"
+                  className="min-h-[28px] min-w-[28px] inline-flex items-center justify-center rounded-full text-white/80 hover:text-white hover:bg-white/15"
                 >
-                  <X className="w-3 h-3" aria-hidden="true" />
+                  <X className="w-3.5 h-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -1471,12 +1592,18 @@ export function VideoCallStage({
               type="button"
               onClick={onToggleRecordUserFace}
               aria-pressed={recordUserFace}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/65 hover:bg-black/80 text-white text-[11px] font-semibold backdrop-blur-sm transition-colors"
+              className="max-w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-full bg-black/65 hover:bg-black/80 text-white text-[11px] font-semibold backdrop-blur-sm transition-colors text-center"
             >
               {recordUserFace ? (
-                <span>Split-screen: AI + your face · Tap to hide face</span>
+                <>
+                  <span className="hidden sm:inline">Split-screen: AI + your face · Tap to hide face</span>
+                  <span className="sm:hidden">AI + face · Tap to hide face</span>
+                </>
               ) : (
-                <span>AI only · Tap to add face (split-screen video)</span>
+                <>
+                  <span className="hidden sm:inline">AI only · Tap to add face (split-screen video)</span>
+                  <span className="sm:hidden">AI only · Tap to add face</span>
+                </>
               )}
             </button>
           )}
@@ -1757,17 +1884,17 @@ export function VideoCallStage({
             </div>
 
             {/* Lower Action Bar */}
-            <div className="px-3.5 sm:px-4 py-2.5 bg-white/65 border-t border-slate-900/8 flex items-center justify-between gap-2">
-              {/* Left: Mission / Sheet Trigger */}
+            <div className="px-3 sm:px-4 py-2.5 bg-white/65 border-t border-slate-900/8 flex items-center justify-between gap-1.5 sm:gap-2">
+              {/* Left: Status label (desktop) / compact sheet trigger (tablet/mobile) */}
               <button
                 type="button"
                 onClick={() => setIsMobileSheetOpen(true)}
-                className="min-h-[44px] px-2.5 py-1.5 rounded-2xl hover:bg-slate-900/5 transition-colors flex items-center gap-2.5 min-w-0 text-left lg:pointer-events-none"
+                className="min-h-[44px] px-1.5 sm:px-2.5 py-1.5 rounded-2xl hover:bg-slate-900/5 transition-colors flex items-center gap-2 min-w-0 text-left lg:pointer-events-none"
               >
                 <span className="w-9 h-9 rounded-xl bg-slate-900/6 flex items-center justify-center shrink-0 text-slate-800">
                   <Layers className="w-4 h-4" aria-hidden="true" />
                 </span>
-                <span className="min-w-0">
+                <span className="min-w-0 hidden sm:block">
                   <span className="block text-xs font-bold text-slate-900 truncate">
                     {feedLabel}
                   </span>
@@ -1781,8 +1908,8 @@ export function VideoCallStage({
                 </span>
               </button>
 
-              {/* Right: Camera + Mic + Call/Hangup */}
-              <div className="flex items-center gap-2 shrink-0">
+              {/* Right: Camera + Record + Mic + Call/Hangup */}
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={onToggleCamera}
@@ -1874,6 +2001,44 @@ export function VideoCallStage({
                 )}
               </div>
             </div>
+            {/* Mobile 1-Tap Thumb Bar — instant access to every FrontDesk tool */}
+            <nav
+              aria-label="Quick workspace tools"
+              className="lg:hidden grid grid-cols-6 border-t border-slate-900/8 bg-white/80"
+            >
+              {(
+                [
+                  { id: "missions", label: "Modes" },
+                  { id: "find", label: "Find" },
+                  { id: "doc", label: "Doc" },
+                  { id: "steps", label: "Steps" },
+                  { id: "board", label: "Board" },
+                  { id: "notes", label: "Notes" },
+                ] as { id: CompanionTab; label: string }[]
+              ).map((tab) => {
+                const isSelected = isMobileSheetOpen && activeTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      if (tab.id === "board" && !isBlackboardOpen) {
+                        onToggleBlackboard();
+                      }
+                      setIsMobileSheetOpen(true);
+                    }}
+                    className={`min-h-[44px] px-1 text-[11px] font-semibold transition-colors flex items-center justify-center whitespace-nowrap ${
+                      isSelected
+                        ? "text-teal-800 bg-teal-50/90"
+                        : "text-slate-700 hover:bg-slate-900/5"
+                    }`}
+                  >
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </nav>
           </div>
         </div>
       </main>
@@ -1897,22 +2062,24 @@ export function VideoCallStage({
             if (e.target === e.currentTarget) setIsMobileSheetOpen(false);
           }}
         >
-          <div className="bg-white rounded-t-[28px] max-h-[82dvh] h-[68dvh] flex flex-col shadow-2xl overflow-hidden safe-bottom">
-            <div className="px-4 pt-3 pb-2 flex items-center justify-between border-b border-slate-100 shrink-0">
-              <span className="w-10 h-1.5 rounded-full bg-slate-300 mx-auto absolute left-1/2 -translate-x-1/2 top-2.5" />
-              <span className="font-display text-sm font-bold text-slate-900 pt-1">
+          <div className="bg-white rounded-t-[28px] max-h-[92dvh] h-[84dvh] flex flex-col shadow-2xl overflow-hidden safe-bottom">
+            <div className="pt-2.5 flex justify-center shrink-0">
+              <span className="w-10 h-1.5 rounded-full bg-slate-300" aria-hidden="true" />
+            </div>
+            <div className="px-4 pt-1 pb-2 flex items-center justify-between border-b border-slate-100 shrink-0">
+              <span className="font-display text-base font-bold text-slate-900">
                 FrontDesk Tools
               </span>
               <button
                 type="button"
                 onClick={() => setIsMobileSheetOpen(false)}
                 aria-label="Close panel"
-                className="min-h-[40px] min-w-[40px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
+                className="min-h-[44px] min-w-[44px] rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-600"
               >
                 <X className="w-5 h-5" aria-hidden="true" />
               </button>
             </div>
-            <div className="flex-1 p-4 min-h-0 overflow-hidden">
+            <div className="flex-1 p-3.5 sm:p-4 min-h-0 overflow-hidden">
               {renderCompanionContent()}
             </div>
           </div>

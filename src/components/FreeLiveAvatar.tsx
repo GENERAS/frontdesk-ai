@@ -247,7 +247,7 @@ export const FreeLiveAvatar: React.FC<FreeLiveAvatarProps> = ({
       <div className="absolute inset-x-0 bottom-0 h-64 bg-gradient-to-t from-black/65 via-black/25 to-transparent pointer-events-none" />
 
       {/* Clean non-overlapping presenter badge parked top-left below the header */}
-      <div className="absolute top-[60px] sm:top-[64px] left-3.5 sm:left-5 z-20 flex flex-col items-start gap-1.5 pointer-events-none max-w-[65vw]">
+      <div className="absolute top-[60px] sm:top-[64px] left-3.5 sm:left-5 z-20 flex flex-col items-start gap-1.5 pointer-events-none max-w-[calc(100%-124px)] sm:max-w-[65%]">
         <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/15 text-white text-xs font-medium shadow-md">
           <div className="flex items-center gap-0.5 h-3" aria-hidden="true">
             {BAR_WEIGHTS.map((w, idx) => {

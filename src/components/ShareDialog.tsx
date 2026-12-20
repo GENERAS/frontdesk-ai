@@ -156,8 +156,8 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
       aria-modal="true"
       aria-label="Share FrontDesk Rwanda"
     >
-      <div className="w-full max-w-md rounded-2xl bg-slate-950 border border-white/15 text-slate-100 shadow-2xl overflow-hidden">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10">
+      <div className="w-full max-w-md max-h-[92dvh] flex flex-col rounded-2xl bg-slate-950 border border-white/15 text-slate-100 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between px-4 py-3 border-b border-white/10 shrink-0">
           <div className="flex items-center gap-2">
             <Share2 className="w-4 h-4 text-teal-400" aria-hidden="true" />
             <h2 className="text-sm font-semibold text-white">
@@ -168,13 +168,13 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
             type="button"
             onClick={onClose}
             aria-label="Close share dialog"
-            className="p-1.5 rounded-full hover:bg-white/10 text-slate-300"
+            className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-full hover:bg-white/10 text-slate-300"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="p-4 space-y-4">
+        <div className="p-4 space-y-4 overflow-y-auto">
           {/* Rich Non-Generic Link Preview Card */}
           <div className="rounded-xl overflow-hidden border border-white/12 bg-slate-900">
             <div className="flex gap-3 p-3 items-center">
@@ -232,7 +232,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleNativeShareVideo()}
-                  className="flex-1 min-h-[38px] px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+                  className="flex-1 min-h-[44px] px-3 rounded-xl bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
                 >
                   <Share2 className="w-3.5 h-3.5" />
                   <span>Share video</span>
@@ -240,7 +240,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 <a
                   href={lastRecording.url}
                   download={lastRecording.filename}
-                  className="min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Download className="w-3.5 h-3.5" />
                   <span>Video</span>
@@ -248,7 +248,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 <button
                   type="button"
                   onClick={() => void handleCopyText(shareMeta.text, "caption")}
-                  className="min-h-[38px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5"
+                  className="min-h-[44px] px-3 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   {copiedCaption ? (
                     <Check className="w-3.5 h-3.5 text-teal-300" />
@@ -267,7 +267,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
               href={whatsappHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[38px] rounded-xl bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="min-h-[44px] rounded-xl bg-emerald-700/80 hover:bg-emerald-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <MessageCircle className="w-3.5 h-3.5" />
               <span>WhatsApp</span>
@@ -276,7 +276,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
               href={xHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[38px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="min-h-[44px] rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <span>Share on X</span>
             </a>
@@ -284,7 +284,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
               href={linkedinHref}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[38px] rounded-xl bg-sky-700/85 hover:bg-sky-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="min-h-[44px] rounded-xl bg-sky-700/85 hover:bg-sky-600 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <span>LinkedIn</span>
             </a>
@@ -294,7 +294,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
             <button
               type="button"
               onClick={() => void handleNativeShareApp()}
-              className="w-full min-h-[38px] rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
+              className="w-full min-h-[44px] rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5"
             >
               <Share2 className="w-3.5 h-3.5" />
               <span>More share options…</span>
