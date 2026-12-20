@@ -167,6 +167,16 @@ export default function App() {
   });
   const [postCallActive, setPostCallActive] = useState(false);
   const userMemory = useUserMemory(language);
+  const OWNER_ADMIN_EMAIL = "generaskagiraneza@gmail.com";
+  const isOwnerAdmin = Boolean(
+    userMemory.user?.emailVerified &&
+      userMemory.user.email?.toLowerCase() === OWNER_ADMIN_EMAIL
+  );
+  useEffect(() => {
+    if (!isOwnerAdmin && isSettingsOpen) {
+      setIsSettingsOpen(false);
+    }
+  }, [isOwnerAdmin, isSettingsOpen]);
   const [companyKb, setCompanyKb] = useState<CompanyKnowledgeBase | null>(null);
   const [projectEnquiries, setProjectEnquiries] = useState<
     ProjectEnquiryRecord[]
@@ -1500,7 +1510,7 @@ export default function App() {
         onMissionChange={handleMissionChange}
         dataSaver={dataSaver}
         onToggleDataSaver={handleToggleDataSaver}
-        onOpenSettings={() => setIsSettingsOpen(true)}
+        onOpenSettings={isOwnerAdmin ? () => setIsSettingsOpen(true) : undefined}
         onOpenAccessibility={() => setIsAccessibilityOpen(true)}
         onOpenCompanyHub={() => {
           setIsCompanyHubOpen(true);
@@ -1717,18 +1727,20 @@ export default function App() {
         onClearAllData={handleClearAllData}
       />
 
-      <ApiSettingsDrawer
-        isOpen={isSettingsOpen}
-        configStatus={configStatus}
-        settings={apiSettings}
-        onClose={() => setIsSettingsOpen(false)}
-        onSave={handleSaveSettings}
-        onBackendUrlChange={() => {
-          live.clearError();
-          loadConfigStatus();
-          loadCompanyHubData();
-        }}
-      />
+      {isOwnerAdmin && (
+        <ApiSettingsDrawer
+          isOpen={isSettingsOpen}
+          configStatus={configStatus}
+          settings={apiSettings}
+          onClose={() => setIsSettingsOpen(false)}
+          onSave={handleSaveSettings}
+          onBackendUrlChange={() => {
+            live.clearError();
+            loadConfigStatus();
+            loadCompanyHubData();
+          }}
+        />
+      )}
     </div>
   );
 }

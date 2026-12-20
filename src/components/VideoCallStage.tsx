@@ -91,7 +91,7 @@ interface VideoCallStageProps {
   onMissionChange: (mission: MissionId) => void;
   dataSaver: boolean;
   onToggleDataSaver: () => void;
-  onOpenSettings: () => void;
+  onOpenSettings?: () => void;
   onOpenAccessibility: () => void;
   onOpenCompanyHub?: () => void;
   accessibilityPrefs: AccessibilityPrefs;
@@ -1008,7 +1008,7 @@ export function VideoCallStage({
             className="absolute inset-0 w-full h-full object-cover object-[50%_18%] transition-opacity duration-300 opacity-100"
           />
         ) : !showSimliVideo ? (
-          <div className="absolute inset-0 bg-gradient-to-br from-[#0D1A18] via-[#112422] to-[#0B141A] flex flex-col items-center justify-center px-6 text-center">
+          <div className="absolute inset-0 bg-gradient-to-br from-[#0D1A18] via-[#112422] to-[#0B141A] flex flex-col items-center justify-center px-6 pb-48 sm:pb-44 pt-16 text-center">
             {dataSaver && (
               <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mb-5">
                 <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -1047,6 +1047,31 @@ export function VideoCallStage({
                       ? "Recording audio & AI stage"
                       : "FrontDesk AI"}
             </p>
+            {simliState === "fallback" && !dataSaver && simliNote && (
+              <div className="mt-4 max-w-md rounded-2xl bg-black/50 border border-white/15 px-4 py-3 text-center space-y-2.5 backdrop-blur-sm">
+                <p className="text-xs text-slate-100 leading-relaxed">
+                  {simliNote}
+                </p>
+                <div className="flex items-center justify-center gap-2">
+                  {onOpenSettings && (
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="px-3.5 py-1.5 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold transition-colors"
+                    >
+                      Add Simli Key
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onReconnectPresenter}
+                    className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors"
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : null}
 
@@ -1175,14 +1200,17 @@ export function VideoCallStage({
               <Accessibility className="w-4 h-4" aria-hidden="true" />
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              aria-label="API and presenter settings"
-              className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
-            >
-              <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
-            </button>
+            {onOpenSettings && (
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                aria-label="API and presenter settings"
+                title="Owner Settings"
+                className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+              >
+                <SlidersHorizontal className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
           </div>
         </header>
 
@@ -1480,21 +1508,10 @@ export function VideoCallStage({
             </div>
           )}
 
-          {/* Subtle non-blocking fallback hints + Retry Live Human action */}
-          {(voiceNotice && language === "rw") || (simliNote && !dataSaver) ? (
+          {/* Subtle non-blocking voice fallback hint (Simli notice is shown cleanly above in the fallback stage) */}
+          {voiceNotice && language === "rw" ? (
             <div className="flex items-center gap-2 text-[11px] font-medium text-white/95 bg-black/55 backdrop-blur-sm px-3 py-1.5 rounded-full max-w-md">
-              <span className="truncate">
-                {voiceNotice && language === "rw" ? voiceNotice : simliNote}
-              </span>
-              {enableSimliAvatar && !dataSaver && simliState !== "connected" && isCallActive && (
-                <button
-                  type="button"
-                  onClick={onReconnectPresenter}
-                  className="text-teal-300 hover:text-teal-200 font-semibold whitespace-nowrap shrink-0 underline underline-offset-2"
-                >
-                  Retry
-                </button>
-              )}
+              <span className="truncate">{voiceNotice}</span>
             </div>
           ) : null}
 

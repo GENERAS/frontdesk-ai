@@ -1268,19 +1268,31 @@ async function startServer() {
       let detail = "";
       if (err instanceof Error) {
         detail = err.message;
+      } else if (typeof err === "string") {
+        try {
+          const parsed = JSON.parse(err) as { detail?: unknown; message?: unknown; error?: unknown };
+          detail = String(parsed.detail ?? parsed.message ?? parsed.error ?? err);
+        } catch {
+          detail = err;
+        }
       } else if (err && typeof err === "object") {
         const record = err as { detail?: unknown; message?: unknown; error?: unknown };
         detail = String(record.detail ?? record.message ?? record.error ?? "");
-      } else if (typeof err === "string") {
-        detail = err;
       }
       let message = "Failed to initialize Simli session.";
-      if (detail.includes("INVALID_API_KEY")) {
+      const lower = detail.toLowerCase();
+      if (
+        lower.includes("free credits ran out") ||
+        lower.includes("credit") ||
+        lower.includes("quota") ||
+        lower.includes("balance") ||
+        lower.includes("upgrade plan")
+      ) {
         message =
-          "Simli API key was rejected or expired. Please update SIMLI_API_KEY in Settings > Secrets (or in the in-app API settings) to restore the live human face.";
-      } else if (detail.toLowerCase().includes("quota") || detail.toLowerCase().includes("credit") || detail.toLowerCase().includes("balance")) {
+          "Simli free credits ran out — upgrade or top up at app.simli.com to restore the live human face.";
+      } else if (detail.includes("INVALID_API_KEY")) {
         message =
-          "Simli account credits are exhausted. Please top up Simli or use another key in Settings > Secrets.";
+          "Simli API key was rejected or expired. Please update SIMLI_API_KEY in Settings > Secrets.";
       } else if (detail) {
         message = `Simli session error: ${detail}`;
       }
