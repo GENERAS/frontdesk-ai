@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import type { User } from "firebase/auth";
 import type { LanguageCode, MissionId } from "../types";
+import { getPresenterFrames } from "../lib/presenterFrames";
+import { PRESET_SIMLI_FACES } from "../hooks/useSimliPresenter";
 
 interface FrontDeskLandingProps {
   user: User | null;
@@ -30,6 +32,7 @@ interface FrontDeskLandingProps {
   onStartConversation: (options?: {
     mission?: MissionId;
     language?: LanguageCode;
+    faceId?: string;
   }) => void;
   onSignIn: () => Promise<void>;
   onOpenContactHub: () => void;
@@ -38,8 +41,116 @@ interface FrontDeskLandingProps {
 
 type PreviewTab = "conversation" | "course" | "document";
 
+interface LandingPresenter {
+  name: string;
+  faceId: string;
+  gender: "male" | "female";
+  voice: string;
+  role: string;
+  language: LanguageCode;
+  languageLabel: string;
+  summary: string;
+  sampleLine: string;
+  userLine: string;
+  featured: boolean;
+}
+
+const getFaceId = (name: string): string =>
+  PRESET_SIMLI_FACES.find((f) => f.name.toLowerCase() === name.toLowerCase())?.id ??
+  PRESET_SIMLI_FACES[0].id;
+
+const LANDING_PRESENTERS: LandingPresenter[] = [
+  {
+    name: "Elena",
+    faceId: getFaceId("Elena"),
+    gender: "female",
+    voice: "Zephyr",
+    role: "Coach",
+    language: "rw",
+    languageLabel: "Kinyarwanda",
+    summary:
+      "Clear, energetic face-to-face explanations for reading messages, planning projects, and teaching lessons aloud.",
+    sampleLine:
+      "“Ndi FrontDesk AI, kandi niteguye kugufasha gusoma inyandiko, gusobanura amasomo, cyangwa gutegura gahunda yawe.”",
+    userLine: "“Ndashaka gutegura isomo rya video — mpera he?”",
+    featured: true,
+  },
+  {
+    name: "Lukas",
+    faceId: getFaceId("Lukas"),
+    gender: "male",
+    voice: "Orus",
+    role: "Tech & Strategy",
+    language: "en",
+    languageLabel: "English",
+    summary:
+      "Steady, calm guidance for working through business decisions, software questions, and structured step-by-step plans.",
+    sampleLine:
+      "“Let’s break your online shop launch into clear steps: first your product list, then checkout options, then customer messaging.”",
+    userLine: "“Help me plan an online shop launch in Kigali.”",
+    featured: true,
+  },
+  {
+    name: "Zahra",
+    faceId: getFaceId("Zahra"),
+    gender: "female",
+    voice: "Aoede",
+    role: "Everyday Guide",
+    language: "rw",
+    languageLabel: "Kinyarwanda",
+    summary:
+      "Warm, natural spoken replies that listen continuously so you can interrupt, ask follow-up questions, or switch topics anytime.",
+    sampleLine:
+      "“Ndi hano niteguye kugufasha igihe cyose wifuza kuvuga, kwerekana inyandiko, cyangwa kwiga ikintu gishya.”",
+    userLine: "“Ndabaza ku mafaranga ari kuri iyi fagitire.”",
+    featured: true,
+  },
+  {
+    name: "Anna",
+    faceId: getFaceId("Anna"),
+    gender: "female",
+    voice: "Kore",
+    role: "Guide",
+    language: "en",
+    languageLabel: "English",
+    summary: "Patient walkthroughs for websites, applications, and documents.",
+    sampleLine:
+      "“Share your screen whenever you’re ready and we’ll check each step together.”",
+    userLine: "“Walk me through this application form.”",
+    featured: false,
+  },
+  {
+    name: "Mateo",
+    faceId: getFaceId("Mateo"),
+    gender: "male",
+    voice: "Puck",
+    role: "Tutor",
+    language: "fr",
+    languageLabel: "French",
+    summary: "Upbeat explanations for courses, quizzes, and study revision.",
+    sampleLine:
+      "« On peut revoir les notions clés ensemble avec des exemples concrets et un petit exercice. »",
+    userLine: "« Explique-moi ce chapitre simplement. »",
+    featured: false,
+  },
+  {
+    name: "Claire",
+    faceId: getFaceId("Claire"),
+    gender: "female",
+    voice: "Kore",
+    role: "Helper",
+    language: "fr",
+    languageLabel: "French",
+    summary: "Clear everyday assistance for drafts, letters, and summaries.",
+    sampleLine:
+      "« Montre-moi le document et je vais résumer les points essentiels en quelques phrases claires. »",
+    userLine: "« Aide-moi à rédiger un message professionnel. »",
+    featured: false,
+  },
+];
+
 const PREVIEW_TABS: Array<{ id: PreviewTab; label: string }> = [
-  { id: "conversation", label: "Live guidance" },
+  { id: "conversation", label: "Live presenters" },
   { id: "course", label: "Course plan" },
   { id: "document", label: "Document check" },
 ];
@@ -110,10 +221,10 @@ const COURSE_STAGES: Array<{
   {
     step: "08",
     title: "Downloadable materials",
-    summary: "Review lesson notes, transcripts, and structured text exports.",
+    summary: "Review lesson notes, transcripts, and split-screen clip recordings.",
     sampleTitle: "Take-home bundle",
     sampleBody:
-      "Organized notes and conversation transcripts you can copy or save locally as reference handouts (no automatic video rendering).",
+      "Organized notes, chapter timestamps, and local split-screen WebM clips with synced captions you can save right from your browser.",
   },
 ];
 
@@ -136,7 +247,7 @@ const CAPABILITIES: Array<{
       "Understand difficult subjects progressively",
       "Prepare complete courses and module plans",
       "Create lesson plans, exercises, and assessments",
-      "Draft YouTube teaching scripts and classroom outlines",
+      "Record uninterrupted YouTube or lesson walkthroughs",
     ],
     icon: BookOpen,
     mission: "teach",
@@ -228,18 +339,18 @@ const INTERACTION_MODES: Array<{
   icon: typeof MessageSquare;
 }> = [
   {
+    title: "Always-on voice conversations",
+    description:
+      "Voice starts automatically when your call begins and stays live even as you switch between Elena, Lukas, Zahra, Anna, Mateo, and Claire.",
+    status: "Available now",
+    icon: Mic,
+  },
+  {
     title: "Natural text conversations",
     description:
       "Write short questions or extended requests and adjust explanation depth from concise to detailed.",
     status: "Available now",
     icon: MessageSquare,
-  },
-  {
-    title: "Voice conversations",
-    description:
-      "Talk live using your microphone with spoken replies, captions, and permission-based live presenter view.",
-    status: "Available now",
-    icon: Mic,
   },
   {
     title: "Image & screen understanding",
@@ -263,9 +374,9 @@ const INTERACTION_MODES: Array<{
     icon: Layers,
   },
   {
-    title: "Automated browser actions & video rendering",
+    title: "Automated browser actions & studio video editing",
     description:
-      "Direct hands-off website submission and automatic edited course-video production are not yet enabled.",
+      "Direct hands-off website submission and automatic multi-track video editing are not yet enabled.",
     status: "Planned",
     icon: Sparkles,
   },
@@ -283,12 +394,23 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [previewTab, setPreviewTab] = useState<PreviewTab>("conversation");
+  const [selectedHeroPresenterName, setSelectedHeroPresenterName] = useState("Elena");
   const [activeStageIdx, setActiveStageIdx] = useState(0);
-  const [portraitError, setPortraitError] = useState(false);
+  const [failedPortraits, setFailedPortraits] = useState<Record<string, boolean>>({});
   const [legalModal, setLegalModal] = useState<LegalModalType>(null);
   const [isSigningIn, setIsSigningIn] = useState(false);
 
   const activeStage = COURSE_STAGES[activeStageIdx];
+  const heroPresenter =
+    LANDING_PRESENTERS.find((p) => p.name === selectedHeroPresenterName) ??
+    LANDING_PRESENTERS[0];
+  const heroFrames = getPresenterFrames(heroPresenter.name, heroPresenter.gender);
+  const featuredPresenters = LANDING_PRESENTERS.filter((p) => p.featured);
+  const additionalPresenters = LANDING_PRESENTERS.filter((p) => !p.featured);
+
+  const markPortraitFailed = (key: string) => {
+    setFailedPortraits((prev) => ({ ...prev, [key]: true }));
+  };
 
   const handleSignInClick = async () => {
     setIsSigningIn(true);
@@ -310,8 +432,8 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
   return (
     <div className="min-h-screen bg-white text-slate-900 selection:bg-teal-100 selection:text-teal-950">
       {/* Navigation — Clean 3-Zone Top Bar Contract */}
-      <header className="sticky top-0 z-40 bg-white/90 backdrop-blur-md border-b border-slate-200/80">
-        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between gap-8">
+      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/80">
+        <div className="max-w-6xl mx-auto px-5 sm:px-8 h-[72px] flex items-center justify-between gap-8">
           {/* Zone 1: Single text element wordmark */}
           <a
             href="#top"
@@ -319,7 +441,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
               e.preventDefault();
               window.scrollTo({ top: 0, behavior: "smooth" });
             }}
-            className="font-display text-lg font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
+            className="font-display text-xl font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
           >
             FrontDesk AI
           </a>
@@ -327,14 +449,14 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
           {/* Zone 2: Clean single-line text navigation links */}
           <nav
             aria-label="Primary"
-            className="hidden md:flex items-center gap-7 text-sm font-medium text-slate-600"
+            className="hidden md:flex items-center gap-7 text-[15px] font-medium text-slate-600"
           >
             <button
               type="button"
-              onClick={() => scrollToSection("features")}
+              onClick={() => scrollToSection("presenters")}
               className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
             >
-              Features
+              Presenters
             </button>
             <button
               type="button"
@@ -342,6 +464,13 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
               className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
             >
               Capabilities
+            </button>
+            <button
+              type="button"
+              onClick={() => scrollToSection("features")}
+              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+            >
+              Features
             </button>
             <button
               type="button"
@@ -362,7 +491,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
           {/* Zone 3: Sign in + Primary CTA */}
           <div className="hidden sm:flex items-center gap-4 shrink-0">
             {user ? (
-              <span className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-700 whitespace-nowrap shrink-0 max-w-[140px] truncate">
+              <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-700 whitespace-nowrap shrink-0 max-w-[140px] truncate">
                 <UserIcon className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
                 <span className="truncate">
                   {user.displayName?.split(" ")[0] || "Signed in"}
@@ -373,7 +502,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 type="button"
                 disabled={!authReady || isSigningIn}
                 onClick={() => void handleSignInClick()}
-                className="text-sm font-medium text-slate-700 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                className="text-[15px] font-medium text-slate-700 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
               >
                 {isSigningIn ? "Signing in…" : "Sign in"}
               </button>
@@ -381,7 +510,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
             <button
               type="button"
               onClick={() => onStartConversation()}
-              className="px-4 py-2 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+              className="min-h-[44px] px-5 py-2.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[15px] font-semibold transition-colors whitespace-nowrap shrink-0"
             >
               Start a conversation
             </button>
@@ -393,46 +522,53 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? "Close menu" : "Open menu"}
             aria-expanded={mobileMenuOpen}
-            className="sm:hidden p-2 rounded-lg text-slate-700 hover:bg-slate-100"
+            className="sm:hidden min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-100"
           >
-            {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
           </button>
         </div>
 
         {/* Mobile Drawer Menu */}
         {mobileMenuOpen && (
           <div className="sm:hidden border-t border-slate-200 bg-white px-5 py-4 space-y-3">
-            <div className="flex flex-col space-y-1 text-sm font-medium text-slate-700">
+            <div className="flex flex-col space-y-1 text-base font-medium text-slate-700">
               <button
                 type="button"
-                onClick={() => scrollToSection("features")}
-                className="py-2 text-left hover:text-slate-950"
+                onClick={() => scrollToSection("presenters")}
+                className="py-2.5 text-left hover:text-slate-950"
               >
-                Features
+                Presenters
               </button>
               <button
                 type="button"
                 onClick={() => scrollToSection("capabilities")}
-                className="py-2 text-left hover:text-slate-950"
+                className="py-2.5 text-left hover:text-slate-950"
               >
                 Capabilities
               </button>
               <button
                 type="button"
+                onClick={() => scrollToSection("features")}
+                className="py-2.5 text-left hover:text-slate-950"
+              >
+                Features
+              </button>
+              <button
+                type="button"
                 onClick={() => scrollToSection("how-it-works")}
-                className="py-2 text-left hover:text-slate-950"
+                className="py-2.5 text-left hover:text-slate-950"
               >
                 How it works
               </button>
               <button
                 type="button"
                 onClick={() => scrollToSection("about")}
-                className="py-2 text-left hover:text-slate-950"
+                className="py-2.5 text-left hover:text-slate-950"
               >
                 About
               </button>
             </div>
-            <div className="pt-3 border-t border-slate-100 flex flex-col gap-2">
+            <div className="pt-3 border-t border-slate-100 flex flex-col gap-2.5">
               {!user && (
                 <button
                   type="button"
@@ -441,7 +577,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                     setMobileMenuOpen(false);
                     void handleSignInClick();
                   }}
-                  className="w-full py-2.5 px-4 rounded-lg border border-slate-300 text-sm font-semibold text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center gap-2"
+                  className="w-full min-h-[46px] py-2.5 px-4 rounded-lg border border-slate-300 text-[15px] font-semibold text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center gap-2"
                 >
                   <LogIn className="w-4 h-4" />
                   <span>{isSigningIn ? "Signing in…" : "Sign in"}</span>
@@ -453,7 +589,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                   setMobileMenuOpen(false);
                   onStartConversation();
                 }}
-                className="w-full py-2.5 px-4 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold"
+                className="w-full min-h-[46px] py-2.5 px-4 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[15px] font-semibold"
               >
                 Start a conversation
               </button>
@@ -467,64 +603,69 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
           <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-4">
             <div
               role="alert"
-              className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-2.5 text-sm text-rose-900"
+              className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-[15px] text-rose-900"
             >
               {signInError}
             </div>
           </div>
         )}
 
-        {/* Hero Section */}
-        <section className="relative overflow-hidden bg-gradient-to-b from-slate-50/70 via-white to-white border-b border-slate-200/70">
-          <div className="max-w-6xl mx-auto px-5 sm:px-8 py-16 sm:py-22 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-stretch">
+        {/* Hero Section — Bold, spacious, legible ibyapa-inspired scale */}
+        <section className="relative overflow-hidden bg-gradient-to-b from-slate-50/75 via-white to-white border-b border-slate-200/70">
+          <div className="max-w-6xl mx-auto px-5 sm:px-8 py-14 sm:py-20 lg:py-24 grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-stretch">
             <div className="lg:col-span-6 flex flex-col justify-center">
-              <p className="text-xs font-medium text-teal-800 tracking-wide mb-4">
+              <p className="text-sm font-semibold text-teal-800 mb-4">
                 AI assistance platform · Kigali, Rwanda
               </p>
-              <h1 className="font-display font-bold tracking-tight text-slate-950 leading-[1.08] text-balance text-[clamp(2.25rem,4.1vw,3.5rem)]">
-                One assistant. More ways to think, create and get things done.
+              <h1 className="font-display font-bold tracking-[-0.025em] text-slate-950 leading-[1.06] text-balance text-[clamp(2.5rem,4.75vw,3.9rem)]">
+                Talk face to face. Learn, create, and get things done.
               </h1>
-              <p className="mt-5 text-base sm:text-lg text-slate-600 leading-relaxed max-w-xl">
-                Meet FrontDesk AI — your intelligent assistant for learning,
-                research, business, technology, creativity and everyday
-                problem-solving.
+              <p className="mt-6 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65] max-w-xl">
+                Meet FrontDesk AI — a live multilingual assistant in Kinyarwanda,
+                English, and French. Voice opens automatically, listens as you
+                speak, and stays on as you switch presenters.
               </p>
 
               <div className="mt-8 flex flex-wrap items-center gap-3.5">
                 <button
                   type="button"
-                  onClick={() => onStartConversation()}
-                  className="px-6 py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                  onClick={() =>
+                    onStartConversation({
+                      faceId: heroPresenter.faceId,
+                      language: heroPresenter.language,
+                    })
+                  }
+                  className="min-h-[48px] px-6 py-3 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-[15px] font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap"
                 >
-                  <span>Start a conversation</span>
+                  <span>Talk with {heroPresenter.name}</span>
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => scrollToSection("capabilities")}
-                  className="px-5 py-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-sm font-semibold transition-colors whitespace-nowrap"
+                  onClick={() => scrollToSection("presenters")}
+                  className="min-h-[48px] px-5 py-3 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-[15px] font-semibold transition-colors whitespace-nowrap"
                 >
-                  Explore capabilities
+                  Meet all presenters
                 </button>
               </div>
 
-              <p className="mt-7 text-xs text-slate-500">
-                English · Kinyarwanda · French · Transparent AI assistant · No hidden recording
+              <p className="mt-7 text-sm text-slate-500 leading-relaxed">
+                Kinyarwanda · English · French · Transparent AI assistant · No hidden recording
               </p>
             </div>
 
-            {/* Realistic Product Interface Preview */}
+            {/* Interactive Live Presenter Preview */}
             <div className="lg:col-span-6 flex flex-col">
               <div className="flex-1 rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden flex flex-col">
                 {/* Preview chrome bar */}
                 <div className="px-4 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-slate-900">
-                    FrontDesk Workspace Preview
+                  <span className="text-sm font-semibold text-slate-900">
+                    Workspace Preview
                   </span>
                   <div
                     role="tablist"
                     aria-label="Workspace preview views"
-                    className="flex items-center gap-1 p-0.5 rounded-lg bg-slate-200/70"
+                    className="flex items-center gap-1 p-1 rounded-lg bg-slate-200/70"
                   >
                     {PREVIEW_TABS.map((tab) => (
                       <button
@@ -533,7 +674,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                         role="tab"
                         aria-selected={previewTab === tab.id}
                         onClick={() => setPreviewTab(tab.id)}
-                        className={`px-2.5 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`px-3 py-1.5 rounded-md text-sm font-medium transition-colors whitespace-nowrap ${
                           previewTab === tab.id
                             ? "bg-white text-slate-950 shadow-xs"
                             : "text-slate-600 hover:text-slate-950"
@@ -548,51 +689,81 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 {/* Preview Body */}
                 {previewTab === "conversation" && (
                   <div className="flex-1 flex flex-col">
-                    <div className="relative h-64 sm:h-72 bg-slate-900 overflow-hidden">
-                      {!portraitError ? (
+                    <div className="relative h-72 sm:h-80 bg-slate-900 overflow-hidden">
+                      {!failedPortraits[`hero-${heroPresenter.name}`] ? (
                         <img
-                          src="/assets/aistudio/image_7ea7fa5a.png"
-                          alt="FrontDesk AI live conversation presenter preview"
+                          src={heroFrames.closed}
+                          alt={`${heroPresenter.name} — FrontDesk AI live presenter`}
                           referrerPolicy="no-referrer"
-                          onError={() => setPortraitError(true)}
-                          className="w-full h-full object-cover object-[50%_20%]"
+                          onError={() => markPortraitFailed(`hero-${heroPresenter.name}`)}
+                          className={`w-full h-full object-cover ${heroFrames.objectPosition} transition-opacity duration-200`}
                         />
                       ) : (
                         <div className="w-full h-full bg-gradient-to-br from-slate-800 to-slate-950 flex flex-col items-center justify-center text-slate-200 p-6">
-                          <MessageSquare className="w-8 h-8 text-teal-400 mb-2" />
-                          <span className="text-sm font-medium">
-                            FrontDesk AI Live Conversation
+                          <MessageSquare className="w-9 h-9 text-teal-400 mb-2" />
+                          <span className="text-base font-medium">
+                            {heroPresenter.name} · FrontDesk AI
                           </span>
                         </div>
                       )}
-                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 via-black/45 to-transparent p-4">
-                        <p className="text-xs text-teal-200 font-medium mb-1">
-                          FrontDesk AI
+                      <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 via-black/50 to-transparent p-5">
+                        <p className="text-sm text-teal-200 font-semibold mb-1">
+                          {heroPresenter.name} · {heroPresenter.voice} voice · {heroPresenter.languageLabel}
                         </p>
-                        <p className="text-sm text-white leading-snug">
-                          “Let’s break your online shop launch into clear steps:
-                          first your product list, then checkout options, then a
-                          simple customer message plan.”
+                        <p className="text-[15px] text-white leading-snug">
+                          {heroPresenter.sampleLine}
                         </p>
                       </div>
                     </div>
-                    <div className="p-4 bg-white space-y-2.5 flex-1 flex flex-col justify-between">
-                      <div className="flex items-start gap-2.5">
-                        <span className="text-xs font-semibold text-slate-500 pt-0.5 shrink-0">
-                          You
-                        </span>
-                        <p className="text-sm text-slate-800">
-                          “Ndashaka gutangira online shop muri Kigali — mpera he?”
+
+                    {/* Presenter Quick Switcher */}
+                    <div className="p-4 bg-white space-y-3.5 flex-1 flex flex-col justify-between">
+                      <div>
+                        <p className="text-sm text-slate-800 leading-relaxed">
+                          <span className="font-semibold text-slate-500 mr-2">You</span>
+                          {heroPresenter.userLine}
                         </p>
+                        <div className="mt-3.5 flex items-center gap-2 overflow-x-auto pb-1">
+                          {LANDING_PRESENTERS.map((presenter) => {
+                            const frames = getPresenterFrames(presenter.name, presenter.gender);
+                            const isSelected = presenter.name === heroPresenter.name;
+                            return (
+                              <button
+                                key={presenter.name}
+                                type="button"
+                                onClick={() => setSelectedHeroPresenterName(presenter.name)}
+                                className={`inline-flex items-center gap-2 pr-3 pl-1 py-1 rounded-full border text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                  isSelected
+                                    ? "border-teal-700 bg-teal-50 text-teal-950"
+                                    : "border-slate-200 bg-white text-slate-700 hover:border-slate-300"
+                                }`}
+                              >
+                                <img
+                                  src={frames.closed}
+                                  alt=""
+                                  referrerPolicy="no-referrer"
+                                  className={`w-7 h-7 rounded-full object-cover ${frames.objectPosition}`}
+                                />
+                                <span>{presenter.name}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
                       </div>
-                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-                        <span>Voice &amp; text · Optional camera &amp; screen share</span>
+
+                      <div className="pt-3 border-t border-slate-100 flex items-center justify-between gap-3 text-sm text-slate-600">
+                        <span>Mic stays live when switching</span>
                         <button
                           type="button"
-                          onClick={() => onStartConversation()}
+                          onClick={() =>
+                            onStartConversation({
+                              faceId: heroPresenter.faceId,
+                              language: heroPresenter.language,
+                            })
+                          }
                           className="text-teal-700 hover:text-teal-900 font-semibold whitespace-nowrap"
                         >
-                          Try live →
+                          Try {heroPresenter.name} →
                         </button>
                       </div>
                     </div>
@@ -600,13 +771,13 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 )}
 
                 {previewTab === "course" && (
-                  <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between bg-white">
+                  <div className="p-6 flex-1 flex flex-col justify-between bg-white">
                     <div className="space-y-4">
                       <div>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-sm text-slate-500">
                           Sample Course Outline · 4 Modules
                         </p>
-                        <h3 className="font-display text-lg font-semibold text-slate-950 mt-1">
+                        <h3 className="font-display text-xl font-semibold text-slate-950 mt-1">
                           Practical Python &amp; Web Basics
                         </h3>
                       </div>
@@ -619,24 +790,24 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                         ].map(([mod, title, meta]) => (
                           <div
                             key={mod}
-                            className="py-2.5 flex items-center justify-between gap-3 text-sm"
+                            className="py-3 flex items-center justify-between gap-3 text-[15px]"
                           >
                             <div className="min-w-0">
-                              <span className="font-mono text-xs text-slate-500 mr-2 tabular-nums">
+                              <span className="font-mono text-sm text-slate-500 mr-2.5 tabular-nums">
                                 {mod}
                               </span>
                               <span className="text-slate-900 font-medium">
                                 {title}
                               </span>
                             </div>
-                            <span className="text-xs text-slate-500 shrink-0 tabular-nums">
+                            <span className="text-sm text-slate-500 shrink-0 tabular-nums">
                               {meta}
                             </span>
                           </div>
                         ))}
                       </div>
                     </div>
-                    <div className="pt-4 flex items-center justify-between text-xs text-slate-500">
+                    <div className="pt-4 flex items-center justify-between text-sm text-slate-500">
                       <span>Includes spoken scripts &amp; slide outlines</span>
                       <button
                         type="button"
@@ -650,36 +821,36 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 )}
 
                 {previewTab === "document" && (
-                  <div className="p-5 sm:p-6 flex-1 flex flex-col justify-between bg-white">
+                  <div className="p-6 flex-1 flex flex-col justify-between bg-white">
                     <div className="space-y-4">
                       <div>
-                        <p className="text-xs text-slate-500">
+                        <p className="text-sm text-slate-500">
                           Document Analysis Preview · Invoice Check
                         </p>
-                        <h3 className="font-display text-lg font-semibold text-slate-950 mt-1">
+                        <h3 className="font-display text-xl font-semibold text-slate-950 mt-1">
                           Line-Item Arithmetic &amp; Key Takeaways
                         </h3>
                       </div>
-                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2 text-sm">
-                        <div className="flex justify-between text-slate-700">
+                      <div className="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2.5 text-[15px]">
+                        <div className="flex justify-between text-slate-700 gap-4">
                           <span>Printing &amp; stationery (4 × 12,500)</span>
-                          <span className="font-mono tabular-nums">50,000 RWF</span>
+                          <span className="font-mono tabular-nums shrink-0">50,000 RWF</span>
                         </div>
-                        <div className="flex justify-between text-slate-700">
+                        <div className="flex justify-between text-slate-700 gap-4">
                           <span>Delivery service</span>
-                          <span className="font-mono tabular-nums">5,000 RWF</span>
+                          <span className="font-mono tabular-nums shrink-0">5,000 RWF</span>
                         </div>
-                        <div className="pt-2 border-t border-slate-200 flex justify-between font-semibold text-slate-950">
+                        <div className="pt-2.5 border-t border-slate-200 flex justify-between font-semibold text-slate-950 gap-4">
                           <span>Checked subtotal</span>
-                          <span className="font-mono tabular-nums">55,000 RWF</span>
+                          <span className="font-mono tabular-nums shrink-0">55,000 RWF</span>
                         </div>
                       </div>
-                      <p className="text-sm text-slate-600 leading-relaxed">
+                      <p className="text-[15px] text-slate-600 leading-relaxed">
                         Always confirm final payment details and official sender
                         information before completing a transfer.
                       </p>
                     </div>
-                    <div className="pt-4 flex items-center justify-between text-xs text-slate-500">
+                    <div className="pt-4 flex items-center justify-between text-sm text-slate-500">
                       <span>Supports photos, screenshots &amp; uploaded files</span>
                       <button
                         type="button"
@@ -696,23 +867,148 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
           </div>
         </section>
 
+        {/* Meet Your Live Presenters — Showcasing Elena, Lukas, Zahra + Anna, Mateo, Claire */}
+        <section id="presenters" className="py-20 sm:py-24 bg-white border-b border-slate-200/70">
+          <div className="max-w-6xl mx-auto px-5 sm:px-8">
+            <div className="max-w-2xl">
+              <p className="text-sm font-semibold text-teal-800">
+                Live presenters
+              </p>
+              <h2 className="mt-2 font-display text-[2rem] sm:text-[2.5rem] font-bold tracking-[-0.02em] leading-[1.12] text-slate-950 text-balance">
+                Six studio presenters ready to talk with you live
+              </h2>
+              <p className="mt-4 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
+                Pick Elena, Lukas, Zahra, Anna, Mateo, or Claire anytime. Your
+                microphone turns on automatically when the call opens and stays
+                active whenever you switch presenters or voices.
+              </p>
+            </div>
+
+            {/* Featured 3 Presenters matching the user's screenshots */}
+            <div className="mt-12 grid grid-cols-1 md:grid-cols-3 gap-7">
+              {featuredPresenters.map((presenter) => {
+                const frames = getPresenterFrames(presenter.name, presenter.gender);
+                const failed = failedPortraits[`card-${presenter.name}`];
+                return (
+                  <article
+                    key={presenter.name}
+                    className="rounded-2xl border border-slate-200 bg-white overflow-hidden flex flex-col justify-between transition-colors hover:border-slate-300"
+                  >
+                    <div>
+                      <div className="relative aspect-[4/3] bg-slate-900 overflow-hidden">
+                        {!failed ? (
+                          <img
+                            src={frames.closed}
+                            alt={`${presenter.name} — ${presenter.role} presenter`}
+                            referrerPolicy="no-referrer"
+                            onError={() => markPortraitFailed(`card-${presenter.name}`)}
+                            className={`w-full h-full object-cover ${frames.objectPosition}`}
+                          />
+                        ) : (
+                          <div className="w-full h-full bg-gradient-to-br from-slate-800 to-slate-950 flex items-center justify-center text-white font-display text-xl font-semibold">
+                            {presenter.name}
+                          </div>
+                        )}
+                      </div>
+                      <div className="p-6">
+                        <p className="text-sm text-slate-500">
+                          {presenter.voice} voice · {presenter.role} · {presenter.languageLabel}
+                        </p>
+                        <h3 className="mt-1.5 font-display text-2xl font-bold text-slate-950">
+                          {presenter.name}
+                        </h3>
+                        <p className="mt-2.5 text-[15px] text-slate-600 leading-[1.6]">
+                          {presenter.summary}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="px-6 pb-6">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onStartConversation({
+                            faceId: presenter.faceId,
+                            language: presenter.language,
+                          })
+                        }
+                        className="w-full min-h-[46px] px-4 py-2.5 rounded-lg bg-slate-900 hover:bg-teal-700 text-white text-[15px] font-semibold transition-colors inline-flex items-center justify-center gap-2"
+                      >
+                        <span>Talk with {presenter.name}</span>
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+
+            {/* Additional 3 Studio Presenters */}
+            <div className="mt-7 grid grid-cols-1 md:grid-cols-3 gap-5">
+              {additionalPresenters.map((presenter) => {
+                const frames = getPresenterFrames(presenter.name, presenter.gender);
+                const failed = failedPortraits[`card-${presenter.name}`];
+                return (
+                  <button
+                    key={presenter.name}
+                    type="button"
+                    onClick={() =>
+                      onStartConversation({
+                        faceId: presenter.faceId,
+                        language: presenter.language,
+                      })
+                    }
+                    className="text-left rounded-2xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 hover:border-teal-700/50 p-4 flex items-center gap-4 transition-colors"
+                  >
+                    <div className="w-16 h-16 rounded-xl overflow-hidden bg-slate-900 shrink-0">
+                      {!failed ? (
+                        <img
+                          src={frames.closed}
+                          alt={`${presenter.name} portrait`}
+                          referrerPolicy="no-referrer"
+                          onError={() => markPortraitFailed(`card-${presenter.name}`)}
+                          className={`w-full h-full object-cover ${frames.objectPosition}`}
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center text-white text-sm font-semibold">
+                          {presenter.name}
+                        </div>
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-display text-lg font-bold text-slate-950 truncate">
+                        {presenter.name}
+                      </p>
+                      <p className="text-sm text-slate-500 truncate">
+                        {presenter.voice} · {presenter.role} · {presenter.languageLabel}
+                      </p>
+                      <p className="mt-1 text-sm font-semibold text-teal-700">
+                        Start live call →
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </section>
+
         {/* Capabilities Section — Asymmetric Bento Layout */}
         <section id="capabilities" className="py-20 sm:py-24 bg-white">
           <div className="max-w-6xl mx-auto px-5 sm:px-8">
             <div className="max-w-2xl">
-              <p className="text-xs font-medium text-teal-800 tracking-wide">
+              <p className="text-sm font-semibold text-teal-800">
                 Capabilities
               </p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 text-balance">
+              <h2 className="mt-2 font-display text-[2rem] sm:text-[2.5rem] font-bold tracking-[-0.02em] leading-[1.12] text-slate-950 text-balance">
                 Six practical ways to work with FrontDesk AI
               </h2>
-              <p className="mt-3 text-base text-slate-600 leading-relaxed">
+              <p className="mt-4 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
                 Move from open questions to structured explanations, plans,
                 lessons, and verified next steps inside one workspace.
               </p>
             </div>
 
-            <div className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+            <div className="mt-12 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {CAPABILITIES.map((cap) => {
                 const Icon = cap.icon;
                 return (
@@ -724,7 +1020,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                   >
                     <div>
                       <div className="flex items-center justify-between gap-4 mb-5">
-                        <span className="font-mono text-xs text-slate-500 tabular-nums">
+                        <span className="font-mono text-sm text-slate-500 tabular-nums">
                           {cap.num}
                         </span>
                         <Icon
@@ -732,17 +1028,17 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                           aria-hidden="true"
                         />
                       </div>
-                      <h3 className="font-display text-xl font-semibold text-slate-950">
+                      <h3 className="font-display text-xl sm:text-[1.375rem] font-bold text-slate-950">
                         {cap.title}
                       </h3>
-                      <p className="mt-2 text-sm text-slate-600 leading-relaxed max-w-xl">
+                      <p className="mt-2.5 text-[15px] sm:text-base text-slate-600 leading-[1.6] max-w-xl">
                         {cap.description}
                       </p>
-                      <ul className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2 text-sm text-slate-700">
+                      <ul className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-2.5 text-[15px] text-slate-700">
                         {cap.items.map((item) => (
-                          <li key={item} className="flex items-start gap-2">
+                          <li key={item} className="flex items-start gap-2.5">
                             <Check
-                              className="w-4 h-4 text-teal-700 mt-0.5 shrink-0"
+                              className="w-4 h-4 text-teal-700 mt-1 shrink-0"
                               aria-hidden="true"
                             />
                             <span>{item}</span>
@@ -755,10 +1051,10 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                       <button
                         type="button"
                         onClick={() => onStartConversation({ mission: cap.mission })}
-                        className="text-sm font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1.5"
+                        className="text-[15px] font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1.5"
                       >
                         <span>{cap.actionLabel}</span>
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                        <ArrowRight className="w-4 h-4" aria-hidden="true" />
                       </button>
                     </div>
                   </article>
@@ -775,13 +1071,13 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         >
           <div className="max-w-6xl mx-auto px-5 sm:px-8">
             <div className="max-w-2xl">
-              <p className="text-xs font-medium text-teal-800 tracking-wide">
+              <p className="text-sm font-semibold text-teal-800">
                 Interaction modes
               </p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 text-balance">
+              <h2 className="mt-2 font-display text-[2rem] sm:text-[2.5rem] font-bold tracking-[-0.02em] leading-[1.12] text-slate-950 text-balance">
                 Communicate the way the task requires
               </h2>
-              <p className="mt-3 text-base text-slate-600 leading-relaxed">
+              <p className="mt-4 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
                 Every capability below is labeled honestly so you know what is
                 ready today and what remains planned.
               </p>
@@ -794,7 +1090,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 return (
                   <div
                     key={mode.title}
-                    className="py-5 sm:py-6 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 items-start"
+                    className="py-6 grid grid-cols-1 md:grid-cols-12 gap-3 md:gap-6 items-start"
                   >
                     <div className="md:col-span-4 flex items-center gap-3">
                       <Icon
@@ -803,14 +1099,14 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                         }`}
                         aria-hidden="true"
                       />
-                      <h3 className="font-display text-base font-semibold text-slate-950">
+                      <h3 className="font-display text-lg font-semibold text-slate-950">
                         {mode.title}
                       </h3>
                     </div>
-                    <p className="md:col-span-6 text-sm text-slate-600 leading-relaxed">
+                    <p className="md:col-span-6 text-[15px] sm:text-base text-slate-600 leading-[1.6]">
                       {mode.description}
                     </p>
-                    <div className="md:col-span-2 md:text-right text-xs font-medium">
+                    <div className="md:col-span-2 md:text-right text-sm font-semibold">
                       <span
                         className={
                           isPlanned ? "text-slate-500" : "text-teal-800"
@@ -830,23 +1126,22 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         <section className="py-20 sm:py-24 bg-white">
           <div className="max-w-6xl mx-auto px-5 sm:px-8">
             <div className="max-w-2xl">
-              <p className="text-xs font-medium text-teal-800 tracking-wide">
+              <p className="text-sm font-semibold text-teal-800">
                 Course Studio workflow
               </p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 text-balance">
+              <h2 className="mt-2 font-display text-[2rem] sm:text-[2.5rem] font-bold tracking-[-0.02em] leading-[1.12] text-slate-950 text-balance">
                 From rough course idea to ready-to-teach materials
               </h2>
-              <p className="mt-3 text-base text-slate-600 leading-relaxed">
+              <p className="mt-4 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
                 Select any stage below to see how FrontDesk helps educators and
-                creators structure complete courses, including YouTube teaching
-                scripts. Note: FrontDesk helps draft scripts and outlines rather
-                than automatically producing edited video files.
+                creators structure complete courses and record YouTube lessons
+                smoothly from start to finish.
               </p>
             </div>
 
             <div className="mt-10 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
               {/* Interactive Stage Sequence */}
-              <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="lg:col-span-7 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 {COURSE_STAGES.map((stage, idx) => {
                   const selected = idx === activeStageIdx;
                   return (
@@ -854,26 +1149,26 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                       key={stage.step}
                       type="button"
                       onClick={() => setActiveStageIdx(idx)}
-                      className={`text-left rounded-xl border px-4 py-3.5 transition-colors ${
+                      className={`text-left rounded-xl border px-4 py-4 transition-colors ${
                         selected
                           ? "border-teal-700 bg-teal-50/70 text-slate-950"
                           : "border-slate-200 bg-white hover:bg-slate-50 text-slate-800"
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono text-xs text-slate-500 tabular-nums">
+                        <span className="font-mono text-sm text-slate-500 tabular-nums">
                           {stage.step}
                         </span>
                         {selected && (
-                          <span className="text-xs font-medium text-teal-800">
+                          <span className="text-sm font-semibold text-teal-800">
                             Viewing
                           </span>
                         )}
                       </div>
-                      <p className="mt-1 font-display text-sm font-semibold">
+                      <p className="mt-1.5 font-display text-base font-bold">
                         {stage.title}
                       </p>
-                      <p className="mt-0.5 text-xs text-slate-600 leading-snug">
+                      <p className="mt-1 text-sm text-slate-600 leading-snug">
                         {stage.summary}
                       </p>
                     </button>
@@ -883,23 +1178,23 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
 
               {/* Stage Detail Panel */}
               <div className="lg:col-span-5 rounded-2xl border border-slate-200 bg-slate-50 p-6 sm:p-7 space-y-4">
-                <p className="text-xs text-slate-500 font-mono tabular-nums">
+                <p className="text-sm text-slate-500 font-mono tabular-nums">
                   Stage {activeStage.step} of 08 · {activeStage.title}
                 </p>
-                <h3 className="font-display text-xl font-semibold text-slate-950">
+                <h3 className="font-display text-2xl font-bold text-slate-950">
                   {activeStage.sampleTitle}
                 </h3>
-                <p className="text-sm text-slate-700 leading-relaxed">
+                <p className="text-[15px] sm:text-base text-slate-700 leading-[1.65]">
                   {activeStage.sampleBody}
                 </p>
                 <div className="pt-4 border-t border-slate-200 flex items-center justify-between gap-3">
-                  <span className="text-xs text-slate-500">
-                    Classroom &amp; YouTube script preparation
+                  <span className="text-sm text-slate-500">
+                    Classroom &amp; YouTube preparation
                   </span>
                   <button
                     type="button"
                     onClick={() => onStartConversation({ mission: "teach" })}
-                    className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold whitespace-nowrap"
+                    className="min-h-[44px] px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold whitespace-nowrap"
                   >
                     Start a course
                   </button>
@@ -913,35 +1208,35 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         <section className="py-20 sm:py-24 bg-slate-50/75 border-y border-slate-200/80">
           <div className="max-w-6xl mx-auto px-5 sm:px-8">
             <div className="max-w-2xl">
-              <p className="text-xs font-medium text-teal-800 tracking-wide">
+              <p className="text-sm font-semibold text-teal-800">
                 Multilingual design
               </p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 text-balance">
-                Built around English, Kinyarwanda and French
+              <h2 className="mt-2 font-display text-[2rem] sm:text-[2.5rem] font-bold tracking-[-0.02em] leading-[1.12] text-slate-950 text-balance">
+                Built around Kinyarwanda, English and French
               </h2>
-              <p className="mt-3 text-base text-slate-600 leading-relaxed">
+              <p className="mt-4 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
                 Switch languages anytime and communicate naturally, including
                 everyday code-switching. Accuracy still varies by dialect,
-                accent, and topic, and we do not claim equal proficiency across
-                all languages until thoroughly evaluated.
+                accent, and topic, and we continue improving every language
+                openly.
               </p>
             </div>
 
             <div className="mt-10 grid grid-cols-1 md:grid-cols-3 gap-6">
               {[
                 {
-                  lang: "en" as LanguageCode,
-                  name: "English",
-                  note: "Work, research, code & global learning",
-                  example:
-                    "“Help me compare these two project plans and list the key risks before I decide.”",
-                },
-                {
                   lang: "rw" as LanguageCode,
                   name: "Kinyarwanda",
                   note: "Everyday guidance & code-switching support",
                   example:
                     "“Ndashaka gusobanukirwa iyi nyandiko n’ibyo ngomba kwitaho mbere yo kwishyura.”",
+                },
+                {
+                  lang: "en" as LanguageCode,
+                  name: "English",
+                  note: "Work, research, code & global learning",
+                  example:
+                    "“Help me compare these two project plans and list the key risks before I decide.”",
                 },
                 {
                   lang: "fr" as LanguageCode,
@@ -957,16 +1252,16 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 >
                   <div>
                     <div className="flex items-center justify-between gap-2 mb-3">
-                      <h3 className="font-display text-lg font-semibold text-slate-950">
+                      <h3 className="font-display text-xl font-bold text-slate-950">
                         {item.name}
                       </h3>
                       <Globe
-                        className="w-4 h-4 text-teal-700 shrink-0"
+                        className="w-5 h-5 text-teal-700 shrink-0"
                         aria-hidden="true"
                       />
                     </div>
-                    <p className="text-xs text-slate-500">{item.note}</p>
-                    <p className="mt-4 text-sm text-slate-700 leading-relaxed">
+                    <p className="text-sm text-slate-500">{item.note}</p>
+                    <p className="mt-4 text-[15px] sm:text-base text-slate-700 leading-[1.6]">
                       {item.example}
                     </p>
                   </div>
@@ -974,10 +1269,10 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                     <button
                       type="button"
                       onClick={() => onStartConversation({ language: item.lang })}
-                      className="text-xs font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1"
+                      className="text-[15px] font-semibold text-teal-700 hover:text-teal-900 inline-flex items-center gap-1.5"
                     >
                       <span>Start in {item.name}</span>
-                      <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
                     </button>
                   </div>
                 </div>
@@ -990,10 +1285,10 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         <section id="how-it-works" className="py-20 sm:py-24 bg-white">
           <div className="max-w-6xl mx-auto px-5 sm:px-8">
             <div className="max-w-2xl">
-              <p className="text-xs font-medium text-teal-800 tracking-wide">
+              <p className="text-sm font-semibold text-teal-800">
                 How it works
               </p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 text-balance">
+              <h2 className="mt-2 font-display text-[2rem] sm:text-[2.5rem] font-bold tracking-[-0.02em] leading-[1.12] text-slate-950 text-balance">
                 Three calm steps from idea to outcome
               </h2>
             </div>
@@ -1003,27 +1298,27 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 {
                   num: "01",
                   title: "Tell FrontDesk what you want to accomplish",
-                  body: "Type a message, speak aloud, share a screenshot, or upload a document. Say whether you want a quick answer or a thorough deep dive.",
+                  body: "Voice starts automatically—just speak aloud, type a message, share a screenshot, or upload a document.",
                 },
                 {
                   num: "02",
                   title: "Work together through conversation",
-                  body: "Ask follow-up questions, change direction, clarify assumptions, or pick up saved project context when signed in.",
+                  body: "Interrupt anytime, ask follow-up questions, switch presenters without losing audio, or pick up saved context when signed in.",
                 },
                 {
                   num: "03",
                   title: "Receive clear, usable outputs",
-                  body: "Leave with explanations, structured plans, lesson scripts, document takeaways, or saved transcripts you can download and share.",
+                  body: "Leave with explanations, structured plans, lesson scripts, split-screen video clips, or saved transcripts you can download and share.",
                 },
               ].map((step) => (
                 <div key={step.num} className="pt-5 border-t border-slate-300">
-                  <span className="font-mono text-xs text-teal-800 tabular-nums">
+                  <span className="font-mono text-sm text-teal-800 tabular-nums">
                     {step.num}
                   </span>
-                  <h3 className="mt-3 font-display text-lg font-semibold text-slate-950">
+                  <h3 className="mt-3 font-display text-xl font-bold text-slate-950">
                     {step.title}
                   </h3>
-                  <p className="mt-2 text-sm text-slate-600 leading-relaxed">
+                  <p className="mt-2.5 text-[15px] sm:text-base text-slate-600 leading-[1.6]">
                     {step.body}
                   </p>
                 </div>
@@ -1039,13 +1334,13 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         >
           <div className="max-w-6xl mx-auto px-5 sm:px-8 grid grid-cols-1 lg:grid-cols-12 gap-12 items-start">
             <div className="lg:col-span-5">
-              <p className="text-xs font-medium text-teal-800 tracking-wide">
+              <p className="text-sm font-semibold text-teal-800">
                 Trust, privacy &amp; honesty
               </p>
-              <h2 className="mt-2 font-display text-3xl sm:text-4xl font-bold tracking-tight text-slate-950 text-balance">
+              <h2 className="mt-2 font-display text-[2rem] sm:text-[2.5rem] font-bold tracking-[-0.02em] leading-[1.12] text-slate-950 text-balance">
                 Clear boundaries you can inspect and control
               </h2>
-              <p className="mt-4 text-base text-slate-600 leading-relaxed">
+              <p className="mt-4 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
                 FrontDesk AI is built by FrontDesk Technology in Kigali, Rwanda.
                 It is designed to be genuinely helpful while staying honest
                 about what it is and what it cannot guarantee.
@@ -1075,16 +1370,16 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                   body: "Verify important financial, legal, medical, and time-sensitive details with official sources or qualified professionals.",
                 },
               ].map((item) => (
-                <div key={item.title} className="py-4 flex items-start gap-3">
+                <div key={item.title} className="py-5 flex items-start gap-3.5">
                   <ShieldCheck
-                    className="w-5 h-5 text-teal-700 mt-0.5 shrink-0"
+                    className="w-5 h-5 text-teal-700 mt-1 shrink-0"
                     aria-hidden="true"
                   />
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-950">
+                    <h3 className="text-base font-semibold text-slate-950">
                       {item.title}
                     </h3>
-                    <p className="mt-1 text-sm text-slate-600 leading-relaxed">
+                    <p className="mt-1 text-[15px] text-slate-600 leading-[1.6]">
                       {item.body}
                     </p>
                   </div>
@@ -1097,18 +1392,18 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         {/* Final CTA */}
         <section className="py-22 sm:py-28 bg-white">
           <div className="max-w-3xl mx-auto px-5 sm:px-8 text-center">
-            <h2 className="font-display text-3xl sm:text-4xl lg:text-[2.75rem] font-bold tracking-tight text-slate-950 text-balance">
+            <h2 className="font-display text-[2.125rem] sm:text-[2.75rem] lg:text-[3.125rem] font-bold tracking-[-0.025em] leading-[1.1] text-slate-950 text-balance">
               Whatever you’re working on, start here.
             </h2>
-            <p className="mt-4 text-base sm:text-lg text-slate-600 leading-relaxed">
-              Bring a question, an idea, a challenge or a project. Let’s work
-              through it.
+            <p className="mt-5 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
+              Bring a question, an idea, a challenge or a project. Choose a
+              presenter and start talking right away.
             </p>
             <div className="mt-8 flex items-center justify-center">
               <button
                 type="button"
                 onClick={() => onStartConversation()}
-                className="px-7 py-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap"
+                className="min-h-[50px] px-7 py-3.5 rounded-lg bg-teal-700 hover:bg-teal-800 text-white text-base font-semibold transition-colors inline-flex items-center gap-2 whitespace-nowrap"
               >
                 <span>Start a conversation</span>
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -1122,17 +1417,24 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
       <footer className="border-t border-slate-200 bg-slate-50/70">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
           <div>
-            <p className="font-display text-base font-bold text-slate-950">
+            <p className="font-display text-lg font-bold text-slate-950">
               FrontDesk AI
             </p>
-            <p className="text-xs text-slate-500 mt-1">
+            <p className="text-sm text-slate-500 mt-1">
               © 2026 FrontDesk Technology · Kigali, Rwanda
             </p>
           </div>
           <nav
             aria-label="Footer"
-            className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm text-slate-600"
+            className="flex flex-wrap items-center gap-x-6 gap-y-2 text-[15px] text-slate-600"
           >
+            <button
+              type="button"
+              onClick={() => scrollToSection("presenters")}
+              className="hover:text-slate-950 transition-colors"
+            >
+              Presenters
+            </button>
             <button
               type="button"
               onClick={() => scrollToSection("features")}
@@ -1189,7 +1491,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         >
           <div className="w-full max-w-lg rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
             <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
-              <h2 className="font-display text-base font-semibold text-slate-950">
+              <h2 className="font-display text-lg font-bold text-slate-950">
                 {legalModal === "privacy" ? "Privacy Policy Summary" : "Terms of Service Summary"}
               </h2>
               <button
@@ -1198,10 +1500,10 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 aria-label="Close dialog"
                 className="p-1.5 rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
               >
-                <X className="w-4 h-4" />
+                <X className="w-5 h-5" />
               </button>
             </div>
-            <div className="p-5 space-y-3 text-sm text-slate-600 leading-relaxed max-h-[70vh] overflow-y-auto">
+            <div className="p-5 space-y-3.5 text-[15px] text-slate-600 leading-[1.6] max-h-[70vh] overflow-y-auto">
               {legalModal === "privacy" ? (
                 <>
                   <p>
@@ -1243,11 +1545,11 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 </>
               )}
             </div>
-            <div className="px-5 py-3 border-t border-slate-100 bg-slate-50 flex justify-end">
+            <div className="px-5 py-3.5 border-t border-slate-100 bg-slate-50 flex justify-end">
               <button
                 type="button"
                 onClick={() => setLegalModal(null)}
-                className="px-4 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold"
+                className="min-h-[42px] px-5 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
               >
                 Close
               </button>

@@ -43,6 +43,7 @@ import type {
   BlackboardLesson,
   BlackboardQuiz,
   CompanyKnowledgeBase,
+  ContentFormat,
   ConversationContextMemory,
   CopilotState,
   DocumentAnalysisResult,
@@ -52,6 +53,7 @@ import type {
   LongFormPlan,
   MissionId,
   ProjectEnquiryRecord,
+  RecordedChapter,
   ResearchResult,
   SavedTaskRecord,
   ServerConfigStatus,
@@ -202,9 +204,21 @@ export default function App() {
     null
   );
   const [longFormPlan, setLongFormPlan] = useState<LongFormPlan | null>(null);
+  const [contentFormat, setContentFormat] =
+    useState<ContentFormat>("conversation");
+  const [creatorAutoPaused, setCreatorAutoPaused] = useState(false);
+  const [recordedChapters, setRecordedChapters] = useState<RecordedChapter[]>([]);
   const [conversationMemory, setConversationMemory] =
     useState<ConversationContextMemory | null>(null);
   const [callStartedAt, setCallStartedAt] = useState<number | null>(null);
+  const autoContinueCountRef = useRef(0);
+  const autoContinueTimerRef = useRef<number | null>(null);
+  const modeActivatedAtRef = useRef<number>(0);
+  const lastHandledUserInputAtRef = useRef<number>(0);
+  const recordingStartedAtRef = useRef<number>(0);
+  const lastHandledTurnFinishRef = useRef(0);
+  const lastDetectedUserEntryIdRef = useRef<string | null>(null);
+  const longFormPlanRef = useRef<LongFormPlan | null>(null);
 
   const [isCallActive, setIsCallActive] = useState(false);
   const [isCameraOn, setIsCameraOn] = useState(false);
@@ -362,6 +376,17 @@ export default function App() {
 
   const handleLongFormPlan = useCallback((plan: LongFormPlan) => {
     setLongFormPlan(plan);
+    longFormPlanRef.current = plan;
+    // Automatically log YouTube chapter timestamp whenever a new section goes active
+    const active = plan.sections.find((s) => s.status === "active");
+    if (active && recordingStartedAtRef.current > 0) {
+      const offsetMs = Math.max(0, Date.now() - recordingStartedAtRef.current);
+      setRecordedChapters((prev) =>
+        prev.some((c) => c.title.toLowerCase() === active.title.trim().toLowerCase())
+          ? prev
+          : [...prev, { title: active.title.trim(), offsetMs }]
+      );
+    }
   }, []);
 
   const handleConversationMemory = useCallback(
@@ -391,6 +416,7 @@ export default function App() {
     simpleLanguage: accessibilityPrefs.simpleLanguage,
     depthLevel: accessibilityPrefs.depthLevel,
     responseFormat: accessibilityPrefs.responseFormat,
+    contentFormat,
     returningUserContext: userMemory.returningUserContext,
     dataSaver,
     apiSettings,
@@ -433,11 +459,232 @@ export default function App() {
     inputLevel: live.inputLevel,
     presenterGender: activePresenterGender,
     language,
+    chapters: recordedChapters,
     getMicStream: live.getMicMediaStream,
     getAiOutputStream: live.getOutputMediaStream,
     latestTranscripts: live.transcripts,
     presenterName: activePresenterName,
   });
+
+  // Track exact recording start clock so chapter timestamps stay accurate
+  useEffect(() => {
+    if (recorder.isRecording && recordingStartedAtRef.current === 0) {
+      recordingStartedAtRef.current = Date.now();
+    } else if (!recorder.isRecording) {
+      recordingStartedAtRef.current = 0;
+    }
+  }, [recorder.isRecording]);
+
+  // Helper to detect explicit video/social/course creation requests in EN, RW, or FR
+  const detectContentFormatFromText = useCallback((raw: string): ContentFormat | null => {
+    const t = raw.toLowerCase();
+    if (/\b(youtube|yt video|full video|long video|video ya youtube)\b/.test(t)) {
+      return "youtube";
+    }
+    if (/\b(tiktok|reels?|shorts?|instagram|social media|video y[' ]?imbuga)\b/.test(t)) {
+      return "social";
+    }
+    if (/\b(course video|full course|lesson video|create a course|isomo rya video|tegur[ae] isomo)\b/.test(t)) {
+      return "course";
+    }
+    if (
+      /\b(create|make|prepare|record|produce|generate)\s+(a\s+|me\s+a\s+)?video\b/.test(t) ||
+      /\b(kora|fata|tegur[ae])\s+video\b/.test(t) ||
+      /\b(prépare|crée|fais)\s+une\s+vidéo\b/.test(t)
+    ) {
+      return "youtube";
+    }
+    return null;
+  }, []);
+
+  // Helpers for voice/text pause & resume commands in EN, RW, and FR
+  const detectCreatorPauseIntent = useCallback((raw: string): boolean => {
+    const t = raw.toLowerCase();
+    return /\b(wait|hold on|hang on|pause|stop|one second|one moment|buretse|hagarara|rindira|attends?|arr[êe]te[rz]?|stoppe[rz]?)\b/.test(
+      t
+    );
+  }, []);
+
+  const detectCreatorResumeIntent = useCallback((raw: string): boolean => {
+    const t = raw.toLowerCase();
+    return (
+      /\b(continue|keep going|go on|resume|carry on|proceed|next section|next chapter|komeza|twikomereze|continue[rz]?|reprends?|reprenez)\b/.test(
+        t
+      ) && !/\b(don'?t|do not|wait|stop|pause|buretse|hagarara|arr[êe]te)\b/.test(t)
+    );
+  }, []);
+
+  const clearPendingAutoContinue = useCallback(() => {
+    if (autoContinueTimerRef.current !== null) {
+      window.clearTimeout(autoContinueTimerRef.current);
+      autoContinueTimerRef.current = null;
+    }
+  }, []);
+
+  // Immediately cancel any pending auto-continue cue the instant the user speaks or interrupts
+  useEffect(() => {
+    if (live.lastUserInputAt === 0) return;
+    if (live.lastUserInputAt === lastHandledUserInputAtRef.current) return;
+    lastHandledUserInputAtRef.current = live.lastUserInputAt;
+    clearPendingAutoContinue();
+  }, [clearPendingAutoContinue, live.lastUserInputAt]);
+
+  // Listen to every spoken/transcribed user utterance in real time:
+  // - Auto-switch into Creator Mode when asked to create a video
+  // - Pause auto-continue on explicit pause words OR substantive interruptions/questions during Video/Social/Course mode
+  //   (so the AI can react freely and ask if the user wants to continue or change anything!)
+  // - Resume auto-continue immediately on continue/komeza/resume commands
+  useEffect(() => {
+    const lastUser = [...live.transcripts]
+      .reverse()
+      .find((entry) => entry.speaker === "user" && entry.text.trim().length > 1);
+    if (!lastUser) return;
+
+    const text = lastUser.text.trim();
+    const detected = detectContentFormatFromText(text);
+
+    if (detected && contentFormat === "conversation") {
+      if (lastUser.isFinal) {
+        lastDetectedUserEntryIdRef.current = lastUser.id;
+      }
+      setContentFormat(detected);
+      setCreatorAutoPaused(false);
+      modeActivatedAtRef.current = Date.now();
+      autoContinueCountRef.current = 0;
+      return;
+    }
+
+    if (contentFormat === "conversation") {
+      if (lastUser.isFinal) {
+        lastDetectedUserEntryIdRef.current = lastUser.id;
+      }
+      return;
+    }
+
+    // Already inside YouTube / Social / Course mode: ALWAYS listen & react immediately
+    if (detectCreatorPauseIntent(text)) {
+      clearPendingAutoContinue();
+      setCreatorAutoPaused(true);
+      if (lastUser.isFinal) {
+        lastDetectedUserEntryIdRef.current = lastUser.id;
+      }
+      return;
+    }
+
+    if (detectCreatorResumeIntent(text)) {
+      setCreatorAutoPaused(false);
+      lastHandledTurnFinishRef.current = live.turnFinishedCount;
+      if (lastUser.isFinal) {
+        lastDetectedUserEntryIdRef.current = lastUser.id;
+      }
+      return;
+    }
+
+    // Only treat non-pause/non-resume speech as a mid-video interruption once the video has started
+    // (so speaking your very first topic after picking YouTube/Social/Course mode never self-pauses)
+    const videoAlreadyStarted =
+      Boolean(longFormPlanRef.current) ||
+      autoContinueCountRef.current > 0 ||
+      live.turnFinishedCount > 0;
+    const isFreshModePrompt =
+      Date.now() - modeActivatedAtRef.current < 3500 &&
+      (Boolean(detected) || !longFormPlanRef.current);
+
+    if (
+      videoAlreadyStarted &&
+      !isFreshModePrompt &&
+      !detected &&
+      lastUser.id !== lastDetectedUserEntryIdRef.current &&
+      text.length > 2
+    ) {
+      // User spoke/asked something mid-video: cancel auto-continue timer and yield so AI reacts & can ask to continue
+      clearPendingAutoContinue();
+      setCreatorAutoPaused(true);
+      if (lastUser.isFinal) {
+        lastDetectedUserEntryIdRef.current = lastUser.id;
+      }
+    } else if (lastUser.isFinal) {
+      lastDetectedUserEntryIdRef.current = lastUser.id;
+    }
+  }, [
+    clearPendingAutoContinue,
+    contentFormat,
+    detectContentFormatFromText,
+    detectCreatorPauseIntent,
+    detectCreatorResumeIntent,
+    live.transcripts,
+    live.turnFinishedCount,
+  ]);
+
+  // Nonstop auto-continue engine for YouTube / Social / Course modes:
+  // Defaults to delivering every chapter straight through when uninterrupted,
+  // but immediately cancels and pauses whenever the user speaks, interrupts, or types.
+  useEffect(() => {
+    if (!isCallActive || contentFormat === "conversation" || creatorAutoPaused) {
+      clearPendingAutoContinue();
+      return;
+    }
+    if (live.turnFinishedCount === 0) return;
+    if (live.turnFinishedCount === lastHandledTurnFinishRef.current) return;
+    lastHandledTurnFinishRef.current = live.turnFinishedCount;
+
+    const plan = longFormPlanRef.current;
+    const hasUserTopic = live.transcripts.some(
+      (entry) => entry.speaker === "user" && entry.text.trim().length > 2
+    );
+    if (!plan && !hasUserTopic) {
+      return;
+    }
+    if (plan && plan.sections.length > 0) {
+      const remaining = plan.sections.filter((s) => s.status !== "completed");
+      if (remaining.length === 0) {
+        // Every chapter and outro finished cleanly!
+        return;
+      }
+    }
+
+    if (autoContinueCountRef.current >= 14) {
+      // Safety cap against infinite loops if model omits marking the final section completed
+      setCreatorAutoPaused(true);
+      return;
+    }
+
+    const scheduledForUserInputAt = live.lastUserInputAt;
+    clearPendingAutoContinue();
+    autoContinueTimerRef.current = window.setTimeout(() => {
+      autoContinueTimerRef.current = null;
+      if (!isCallActiveRef.current) return;
+      // Double-check user didn't speak or interrupt while the timer was counting down
+      if (lastHandledUserInputAtRef.current !== scheduledForUserInputAt) return;
+      const latestPlan = longFormPlanRef.current;
+      const remainingSections = latestPlan
+        ? latestPlan.sections.filter((s) => s.status !== "completed")
+        : [];
+      if (latestPlan && latestPlan.sections.length > 0 && remainingSections.length === 0) {
+        return;
+      }
+
+      autoContinueCountRef.current += 1;
+      const nextSec = remainingSections[0];
+      const cue = nextSec
+        ? `[CREATOR AUTO-CONTINUE — DO NOT ASK TO CONTINUE]: You just finished the previous segment with no interruption from the user. Mark the previous section 'completed' and "${nextSec.title}" 'active' via update_long_form_plan, then immediately deliver "${nextSec.title}" naturally and thoroughly for our ${contentFormat} video without asking the user if they want to continue. (If the user speaks at any moment, stop immediately and respond to them.) If this is the final closing outro, mark ALL sections 'completed' when finished.`
+        : `[CREATOR AUTO-CONTINUE — DO NOT ASK TO CONTINUE]: Continue seamlessly with the next section of the ${contentFormat} video right away without asking permission or repeating yourself. Call update_long_form_plan to track sections, and mark ALL sections 'completed' once the final outro is finished. (If the user speaks at any moment, stop immediately and respond to them.)`;
+
+      live.sendSilentCue(cue);
+    }, 1200);
+
+    return () => {
+      clearPendingAutoContinue();
+    };
+  }, [
+    clearPendingAutoContinue,
+    contentFormat,
+    creatorAutoPaused,
+    isCallActive,
+    live,
+    live.lastUserInputAt,
+    live.turnFinishedCount,
+  ]);
 
   const [hadActiveMediaThisCall, setHadActiveMediaThisCall] = useState(false);
   const hasAnyMediaActive =
@@ -633,6 +880,9 @@ export default function App() {
 
   const handleStartCall = useCallback(async () => {
     setPostCallActive(false);
+    setRecordedChapters([]);
+    autoContinueCountRef.current = 0;
+    lastHandledTurnFinishRef.current = live.turnFinishedCount;
     setIsCallActive(true);
     setCallStartedAt(Date.now());
     isCallActiveRef.current = true;
@@ -1127,7 +1377,9 @@ export default function App() {
         enableSimliAvatar: true,
       }));
       if (voiceChanged) {
-        live.reconnectVoice(nextVoice);
+        live.reconnectVoice(nextVoice, isCallActiveRef.current);
+      } else if (isCallActiveRef.current && !live.isMicActive) {
+        void live.startMicrophone();
       }
       const hasSimliCredentials = Boolean(
         configStatus?.hasSimliKey || apiSettings.simliApiKeyOverride.trim()
@@ -1147,7 +1399,9 @@ export default function App() {
         voiceName: nextVoice,
       }));
       if (nextVoice !== apiSettings.voiceName) {
-        live.reconnectVoice(nextVoice);
+        live.reconnectVoice(nextVoice, isCallActiveRef.current);
+      } else if (isCallActiveRef.current && !live.isMicActive) {
+        void live.startMicrophone();
       }
     },
     [apiSettings.simliFaceId, apiSettings.voiceName, live]
@@ -1294,7 +1548,12 @@ export default function App() {
   }, [stopScreenTracks]);
 
   const handleEnterConversation = useCallback(
-    (options?: { mission?: MissionId; language?: LanguageCode }) => {
+    (options?: {
+      mission?: MissionId;
+      language?: LanguageCode;
+      faceId?: string;
+    }) => {
+      let nextVoice: GeminiVoiceName | undefined;
       if (options?.language) {
         setLanguage(options.language);
         saveLanguagePref(options.language);
@@ -1305,9 +1564,31 @@ export default function App() {
         setMode(isTeach ? "lecture" : "copilot");
         setIsBlackboardOpen(isTeach);
       }
+      if (options?.faceId) {
+        const matched = PRESET_SIMLI_FACES.find((f) => f.id === options.faceId);
+        nextVoice = matched?.defaultVoice ?? apiSettings.voiceName;
+        savePresenterPrefs(options.faceId, nextVoice);
+        setApiSettings((prev) => ({
+          ...prev,
+          simliFaceId: options.faceId as string,
+          voiceName: nextVoice as GeminiVoiceName,
+          enableSimliAvatar: true,
+        }));
+      }
+      live.primeSessionOptions({
+        voiceName: nextVoice,
+        language: options?.language,
+        mission: options?.mission,
+      });
+      void live.resumeAudio();
       setShowLanding(false);
+      // Launch voice/mic right inside the click gesture so browsers keep audio unlocked with no extra tap
+      if (!didAutoStartRef.current && !isCallActiveRef.current) {
+        didAutoStartRef.current = true;
+        void handleStartCall();
+      }
     },
-    []
+    [apiSettings.voiceName, handleStartCall, live]
   );
 
   // Auto-start live presence shortly after entering the conversation workspace (never while viewing the public landing page)
@@ -1606,7 +1887,31 @@ export default function App() {
         onToggleCamera={() => void handleToggleCamera()}
         onUploadScreenshot={(file) => void handleUploadScreenshot(file)}
         onSwitchBackToWebcam={handleSwitchBackToWebcam}
-        onSendText={(text, show) => void live.sendTextPrompt(text, show)}
+        onSendText={(text, show) => {
+          clearPendingAutoContinue();
+          const detected = detectContentFormatFromText(text);
+          if (detected) {
+            setContentFormat(detected);
+            setCreatorAutoPaused(false);
+            modeActivatedAtRef.current = Date.now();
+            autoContinueCountRef.current = 0;
+          } else if (contentFormat !== "conversation") {
+            if (detectCreatorPauseIntent(text)) {
+              setCreatorAutoPaused(true);
+            } else if (detectCreatorResumeIntent(text)) {
+              setCreatorAutoPaused(false);
+              lastHandledTurnFinishRef.current = live.turnFinishedCount;
+            } else if (
+              longFormPlanRef.current ||
+              autoContinueCountRef.current > 0 ||
+              live.turnFinishedCount > 0
+            ) {
+              // User typed a question/instruction mid-video: pause auto-continue so AI responds & can ask to continue
+              setCreatorAutoPaused(true);
+            }
+          }
+          void live.sendTextPrompt(text, show);
+        }}
         onStartTopic={handleStartTopic}
         onMarkStepDone={handleMarkStepDone}
         onPipVideoLoadedData={() => void sendProactiveGreetingWithFrame()}
@@ -1643,6 +1948,24 @@ export default function App() {
         postCallActive={postCallActive}
         onContinueConversation={() => void handleStartCall()}
         onClosePostCall={handleClosePostCall}
+        contentFormat={contentFormat}
+        onContentFormatChange={(next) => {
+          clearPendingAutoContinue();
+          setContentFormat(next);
+          setCreatorAutoPaused(false);
+          modeActivatedAtRef.current = Date.now();
+          autoContinueCountRef.current = 0;
+        }}
+        creatorAutoPaused={creatorAutoPaused}
+        onToggleCreatorPause={() => {
+          clearPendingAutoContinue();
+          setCreatorAutoPaused((p) => {
+            if (p) {
+              lastHandledTurnFinishRef.current = live.turnFinishedCount;
+            }
+            return !p;
+          });
+        }}
       />
 
       <ShareDialog

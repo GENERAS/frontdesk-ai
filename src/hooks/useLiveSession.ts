@@ -6,6 +6,7 @@ import type {
   BlackboardLesson,
   BlackboardQuiz,
   ClientLiveMessage,
+  ContentFormat,
   ConversationContextMemory,
   CopilotState,
   ExplanationDepth,
@@ -45,6 +46,7 @@ interface UseLiveSessionOptions {
   simpleLanguage: boolean;
   depthLevel: ExplanationDepth;
   responseFormat: InteractionFormat;
+  contentFormat?: ContentFormat;
   returningUserContext?: ReturningUserContext;
   dataSaver: boolean;
   apiSettings: ApiSettingsConfig;
@@ -77,6 +79,7 @@ export function useLiveSession({
   simpleLanguage,
   depthLevel,
   responseFormat,
+  contentFormat = "conversation",
   returningUserContext,
   dataSaver,
   apiSettings,
@@ -109,6 +112,8 @@ export function useLiveSession({
     useState<VoiceRouteMode>("gemini-fallback");
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [isAudioSuspended, setIsAudioSuspended] = useState(false);
+  const [turnFinishedCount, setTurnFinishedCount] = useState(0);
+  const [lastUserInputAt, setLastUserInputAt] = useState(0);
 
   const wsRef = useRef<WebSocket | null>(null);
   const playerRef = useRef<PcmAudioPlayer | null>(null);
@@ -117,6 +122,7 @@ export function useLiveSession({
   const processorRef = useRef<ScriptProcessorNode | null>(null);
 
   const isMicActiveRef = useRef(false);
+  const isReconnectingVoiceRef = useRef(false);
   const statusRef = useRef<PresenterStatus>("ready");
   const modeRef = useRef(mode);
   const missionRef = useRef(mission);
@@ -125,6 +131,7 @@ export function useLiveSession({
   const simpleLanguageRef = useRef(simpleLanguage);
   const depthLevelRef = useRef(depthLevel);
   const responseFormatRef = useRef(responseFormat);
+  const contentFormatRef = useRef<ContentFormat>(contentFormat);
   const returningUserContextRef = useRef<ReturningUserContext | undefined>(
     returningUserContext
   );
@@ -190,6 +197,7 @@ export function useLiveSession({
     simpleLanguageRef.current = simpleLanguage;
     depthLevelRef.current = depthLevel;
     responseFormatRef.current = responseFormat;
+    contentFormatRef.current = contentFormat;
     returningUserContextRef.current = returningUserContext;
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
@@ -218,6 +226,7 @@ export function useLiveSession({
         simpleLanguage,
         depthLevel,
         responseFormat,
+        contentFormat,
         returningUserContext,
       };
       wsRef.current.send(JSON.stringify(msg));
@@ -241,6 +250,7 @@ export function useLiveSession({
     simpleLanguage,
     depthLevel,
     responseFormat,
+    contentFormat,
     returningUserContext,
     dataSaver,
     isSimliActive,
@@ -479,6 +489,7 @@ export function useLiveSession({
           captionTurnDoneRef.current = false;
           appendTranscript("assistant", pending);
           finalizeActiveTranscripts();
+          setTurnFinishedCount((c) => c + 1);
         }
       } else if (
         captionTurnDoneRef.current &&
@@ -487,6 +498,7 @@ export function useLiveSession({
       ) {
         captionTurnDoneRef.current = false;
         finalizeActiveTranscripts();
+        setTurnFinishedCount((c) => c + 1);
       }
 
       rafId = requestAnimationFrame(tick);
@@ -914,6 +926,7 @@ export function useLiveSession({
           simpleLanguage: simpleLanguageRef.current,
           depthLevel: depthLevelRef.current,
           responseFormat: responseFormatRef.current,
+          contentFormat: contentFormatRef.current,
           returningUserContext: returningUserContextRef.current,
         };
         ws.send(JSON.stringify(initMsg));
@@ -947,6 +960,7 @@ export function useLiveSession({
               appendTranscript("user", msg.text);
               silenceCheckCountRef.current = 0;
               lastSpeechAtRef.current = Date.now();
+              setLastUserInputAt(Date.now());
               break;
             case "outputTranscript":
               // Pace visible subtitles to the real audio playback clock instead of dumping early
@@ -967,6 +981,7 @@ export function useLiveSession({
               captionCharAccumRef.current = 0;
               captionTurnDoneRef.current = false;
               silenceCheckCountRef.current = 0;
+              setLastUserInputAt(Date.now());
               playerRef.current?.interrupt();
               callbacksRef.current.onClearSimliBuffer();
               finalizeActiveTranscripts();
@@ -989,9 +1004,12 @@ export function useLiveSession({
                   captionCharAccumRef.current = 0;
                   captionTurnDoneRef.current = false;
                   appendTranscript("assistant", leftover);
+                } else {
+                  captionTurnDoneRef.current = false;
                 }
                 finalizeActiveTranscripts();
                 setStatus("listening");
+                setTurnFinishedCount((c) => c + 1);
               }
               break;
             case "copilotUpdate":
@@ -1043,16 +1061,22 @@ export function useLiveSession({
       };
 
       ws.onclose = (event) => {
+        // Ignore late close events from a replaced socket (e.g., switching presenter Anna/Lukas/Zahra/Elena)
+        if (wsRef.current && wsRef.current !== ws) {
+          return;
+        }
         connectingPromiseRef.current = null;
         setIsConnected(false);
-        stopMicrophone();
+        if (!isReconnectingVoiceRef.current) {
+          stopMicrophone();
+        }
         wsRef.current = null;
-        if (!didOpen && !didFail) {
+        if (!didOpen && !didFail && !isReconnectingVoiceRef.current) {
           didFail = true;
           setStatus("error");
           void diagnoseConnectionFailure();
           reject(new Error(`WebSocket closed (${event.code})`));
-        } else if (!didFail) {
+        } else if (!didFail && !isReconnectingVoiceRef.current) {
           setStatus("ready");
         }
       };
@@ -1137,6 +1161,7 @@ export function useLiveSession({
       if (displayInTranscript) {
         finalizeActiveTranscripts();
         appendTranscript("user", trimmed);
+        setLastUserInputAt(Date.now());
       }
 
       silenceCheckCountRef.current = 0;
@@ -1171,7 +1196,7 @@ export function useLiveSession({
 
   // Proactive Nuance-style silence guide: gently checks in, then introduces all services so the user can jump back in easily (max 3 per quiet stretch, never in Quiet mode)
   useEffect(() => {
-    if (!isConnected || proactivity === "quiet") return;
+    if (!isConnected || proactivity === "quiet" || contentFormat !== "conversation") return;
     const timer = window.setInterval(() => {
       if (wsRef.current?.readyState !== WebSocket.OPEN) return;
       if (!hasAssistantSpokenRef.current) return;
@@ -1205,7 +1230,7 @@ export function useLiveSession({
       }
     }, 1500);
     return () => window.clearInterval(timer);
-  }, [isConnected, proactivity, sendSilentCue]);
+  }, [isConnected, proactivity, contentFormat, sendSilentCue]);
 
   const clearTranscripts = useCallback(() => {
     pendingCaptionRef.current = "";
@@ -1237,17 +1262,22 @@ export function useLiveSession({
   }, [ensureSession]);
 
   const reconnectVoice = useCallback(
-    (nextVoice: ApiSettingsConfig["voiceName"]) => {
+    (nextVoice: ApiSettingsConfig["voiceName"], ensureMicOn = false) => {
       voiceNameRef.current = nextVoice;
       rwMicroAckCacheRef.current = null;
+      const keepMicAlive = isMicActiveRef.current || ensureMicOn;
       const existing = wsRef.current;
       if (
         !existing ||
         (existing.readyState !== WebSocket.OPEN &&
           existing.readyState !== WebSocket.CONNECTING)
       ) {
+        if (ensureMicOn && !isMicActiveRef.current) {
+          void startMicrophone();
+        }
         return;
       }
+      isReconnectingVoiceRef.current = true;
       abortPendingIjwiRequests();
       playerRef.current?.interrupt();
       callbacksRef.current.onClearSimliBuffer();
@@ -1259,9 +1289,31 @@ export function useLiveSession({
         // ignore close errors
       }
       setIsConnected(false);
-      void ensureSession().catch(() => undefined);
+      void ensureSession()
+        .then(async () => {
+          isReconnectingVoiceRef.current = false;
+          if (keepMicAlive && !isMicActiveRef.current) {
+            await startMicrophone();
+          }
+        })
+        .catch(() => {
+          isReconnectingVoiceRef.current = false;
+        });
     },
-    [abortPendingIjwiRequests, ensureSession]
+    [abortPendingIjwiRequests, ensureSession, startMicrophone]
+  );
+
+  const primeSessionOptions = useCallback(
+    (opts: {
+      voiceName?: ApiSettingsConfig["voiceName"];
+      language?: LanguageCode;
+      mission?: MissionId;
+    }) => {
+      if (opts.voiceName) voiceNameRef.current = opts.voiceName;
+      if (opts.language) languageRef.current = opts.language;
+      if (opts.mission) missionRef.current = opts.mission;
+    },
+    []
   );
 
   const getMicMediaStream = useCallback(() => micStreamRef.current, []);
@@ -1288,7 +1340,10 @@ export function useLiveSession({
     voiceRouteMode,
     voiceNotice,
     isAudioSuspended,
+    turnFinishedCount,
+    lastUserInputAt,
     resumeAudio,
+    primeSessionOptions,
     getMicMediaStream,
     getOutputMediaStream,
     ensureSession,

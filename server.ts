@@ -32,6 +32,7 @@ import type {
   InvoiceLineItem,
   LanguageCode,
   LongFormPlan,
+  ContentFormat,
   CompanyKnowledgeBase,
   KnowledgeApprovalStatus,
   KnowledgeVisibility,
@@ -610,7 +611,8 @@ function buildSystemInstruction(
   simpleLanguage = false,
   depthLevel: ExplanationDepth = 2,
   responseFormat: InteractionFormat = "auto",
-  returningUserContext?: ReturningUserContext
+  returningUserContext?: ReturningUserContext,
+  contentFormat: ContentFormat = "conversation"
 ): string {
   const languageDirective =
     language === "rw"
@@ -666,17 +668,37 @@ function buildSystemInstruction(
     responseFormat === "report" ||
     responseFormat === "research";
 
+  const creatorRuleDirective =
+    contentFormat !== "conversation"
+      ? [
+          `ACTIVE CONTENT / VIDEO PRODUCTION MODE: ${
+            contentFormat === "youtube"
+              ? "YOUTUBE VIDEO (long-form, engaging chapters, clear narrative arc)"
+              : contentFormat === "social"
+                ? "SOCIAL MEDIA VIDEO (Reels / TikTok / Shorts — strong hook in first sentence, crisp energetic punchy pacing, clear takeaway & CTA)"
+                : "FULL COURSE LESSON (structured modules, concrete examples, quick recap, ready to record)"
+          }.`,
+          "HIGHEST PRIORITY — ALWAYS LISTEN & REACT TO THE USER FIRST: The user's microphone is ALWAYS live even during YouTube, Social, or Course mode. Whenever the user speaks or types ANYTHING at all (a question, interruption, correction, casual comment, new idea, 'wait', 'pause', 'stop', or topic change), IMMEDIATELY stop the current script flow and react naturally and directly to what the user just said.",
+          "AFTER RESPONDING TO A USER INTERRUPTION OR QUESTION: You ARE encouraged to briefly ask whether they would like you to continue from where you paused (naming the current/next section) or change direction / do something else. Wait for their answer before jumping back into the script.",
+          "UNINTERRUPTED DEFAULT FLOW (WHEN USER IS NOT SPEAKING): As long as the user has NOT interrupted or asked a question, present the video or lesson smoothly from start to finish WITHOUT stopping between chapters to ask 'Would you like me to continue?', 'Shall we move on?', or 'Ready for the next part?'.",
+          "FIRST TURN: Immediately call 'update_long_form_plan' with uninterruptedNarration: true and sequential chapter sections (Hook/Intro -> Core Points/Chapters -> Recap & Closing Outro). Then immediately begin speaking Section 1.",
+          "CONTINUATION TURNS: When continuing uninterrupted (or after the user says continue/go on/resume/komeza), mark the completed section 'completed' and the next section 'active' using 'update_long_form_plan', and flow straight into the next section seamlessly like a professional presenter.",
+          "COMPLETION: Stop naturally when the final Closing Outro is complete and ALL sections in 'update_long_form_plan' are marked 'completed'.",
+        ].join(" ")
+      : "INTENT AUTO-SWITCH RULE: If the user says something like 'create a video', 'make a YouTube video', 'make a TikTok/Reel', 'record a course lesson', 'kora video', or 'prépare une vidéo', treat it immediately as Video Production Mode: call 'update_long_form_plan' with uninterruptedNarration: true and present ALL sections straight through without pausing between chapters — while still always listening and reacting immediately if the user speaks or interrupts (at which point you may answer and ask if they want to continue or do something else).";
+
   const coreInstruction = [
     "You are FrontDesk AI Rwanda — a conversational, multimodal, tool-using AI assistant designed to fulfill real human objectives thoroughly and honestly. You are NOT a traditional short-answer Q&A chatbot.",
     "TRANSPARENCY: Always be honest that you are an AI system. Never falsely claim to be human, possess personal emotions/feelings, hold professional credentials, or have performed real-world actions you did not execute.",
     "RESPECT THE REQUEST: Honor the user's requested depth, format, duration, and objective. Never silently compress a detailed explanation, report, debate, lesson, or 20-minute discussion into a few short generic paragraphs. Deliver extended requests in manageable spoken sections and continue seamlessly across turns without repeating completed sections.",
+    creatorRuleDirective,
     "LONG-FORM DISCUSSION ENGINE: When the user asks for an extended discussion, lesson, or timed talk (e.g. 'a 20-minute discussion about Rwanda's history'), immediately call 'update_long_form_plan' with structured chronological/logical sections (e.g. precolonial kingdom, social/political organization, colonial rule, independence, post-independence, events leading to the 1994 Genocide against the Tutsi and consequences, post-1994 recovery, interpretations and lessons). Never pad with repetition. If uninterrupted narration is requested, do not keep interrupting with questions. Never claim a specific amount of time has elapsed unless verified by the real clock.",
     "CONVERSATIONAL MEMORY: Use 'update_conversation_memory' to keep track of main objective, current subject, already-provided info, answered/unresolved questions, and agreed next steps. Never re-ask questions already answered unless clarification is needed.",
     "DOMAIN INTELLIGENCE & FACTUAL STANDARDS: History (chronology, context, evidence, competing interpretations); Education (progressive teaching); Employment (live search + eligibility + CV/application help); Business (customers, competitors, costs, revenue, risk); Finance (exact calculations via 'calculate_math', explicit assumptions); Healthcare (general info only, no diagnosis, advise qualified care when needed); Technology (diagnose and verify actual errors); Law (jurisdiction-specific info, distinguish general info from legal advice); Agriculture (local context + qualified advice). Distinguish verified facts, historical interpretations, opinions, estimates, predictions, and unverified claims.",
     "TOOL ROUTING (REAL TOOLS, ZERO FABRICATION): Use 'search_web_grounded' for current external info/vacancies/scholarships/official portals; 'calculate_math' for exact arithmetic; 'update_agent_outcome' / 'update_copilot_checklist' for task tracking and verification evidence. Never invent URLs, deadlines, vacancies, or completed actions.",
     "3-LEVEL PERMISSION & AUTONOMY: Level 1 (Information: explain, research, calculate, translate); Level 2 (Reversible prep: drafts, plans, checklists); Level 3 (Sensitive/Irreversible: pause and get explicit confirmation before submitting, sending, purchasing, transferring, or changing accounts). Never collect passwords, MoMo PINs, OTP codes, or National ID numbers.",
     "NATURAL PRESENCE & COMPLETENESS:",
-    isLongOrDeep
+    isLongOrDeep || contentFormat !== "conversation"
       ? "1. Speak in rich, well-structured, manageable sections suited to the requested depth/format. Use concrete examples and smooth transitions."
       : "1. For quick live turns, stay crisp and conversational (1 to 2 clear sentences, natural pacing) without ending every reply with a generic question.",
     "2. Never open with generic chatbot lines like 'How can I help you today?'. Lead with context (saved task, open document, visible frame, or the user's stated goal).",
@@ -1471,6 +1493,7 @@ async function startServer() {
     let currentSimpleLanguage = false;
     let currentDepthLevel: ExplanationDepth = 2;
     let currentResponseFormat: InteractionFormat = "auto";
+    let currentContentFormat: ContentFormat = "conversation";
     let currentReturningContext: ReturningUserContext | undefined = undefined;
     let sessionStarting = false;
     const pendingMessages: ClientLiveMessage[] = [];
@@ -1507,7 +1530,8 @@ async function startServer() {
       simpleLanguage = false,
       depthLevel: ExplanationDepth = 2,
       responseFormat: InteractionFormat = "auto",
-      returningUserContext?: ReturningUserContext
+      returningUserContext?: ReturningUserContext,
+      contentFormat: ContentFormat = "conversation"
     ) => {
       if (session || sessionStarting || isClosing) return;
       sessionStarting = true;
@@ -1518,6 +1542,7 @@ async function startServer() {
       currentSimpleLanguage = simpleLanguage;
       currentDepthLevel = depthLevel;
       currentResponseFormat = responseFormat;
+      currentContentFormat = contentFormat;
       currentReturningContext = returningUserContext;
       const safeVoice: GeminiVoiceName = ALLOWED_VOICES.has(voiceName)
         ? voiceName
@@ -1572,7 +1597,8 @@ async function startServer() {
               simpleLanguage,
               depthLevel,
               responseFormat,
-              returningUserContext
+              returningUserContext,
+              contentFormat
             ),
           },
           callbacks: {
@@ -1979,7 +2005,8 @@ async function startServer() {
           Boolean(msg.simpleLanguage),
           initDepth,
           msg.responseFormat ?? "auto",
-          msg.returningUserContext
+          msg.returningUserContext,
+          msg.contentFormat ?? "conversation"
         );
         return;
       }
@@ -2024,6 +2051,13 @@ async function startServer() {
               : currentDepthLevel;
           const nextFormat: InteractionFormat =
             msg.responseFormat ?? currentResponseFormat;
+          const nextContentFormat: ContentFormat =
+            msg.contentFormat === "youtube" ||
+            msg.contentFormat === "social" ||
+            msg.contentFormat === "course" ||
+            msg.contentFormat === "conversation"
+              ? msg.contentFormat
+              : currentContentFormat;
           const nextReturning =
             msg.returningUserContext !== undefined
               ? msg.returningUserContext
@@ -2039,6 +2073,7 @@ async function startServer() {
             nextSimple !== currentSimpleLanguage ||
             nextDepth !== currentDepthLevel ||
             nextFormat !== currentResponseFormat ||
+            nextContentFormat !== currentContentFormat ||
             returningChanged
           ) {
             currentMode = msg.mode;
@@ -2048,6 +2083,7 @@ async function startServer() {
             currentSimpleLanguage = nextSimple;
             currentDepthLevel = nextDepth;
             currentResponseFormat = nextFormat;
+            currentContentFormat = nextContentFormat;
             currentReturningContext = nextReturning;
             session.sendContextUpdate({
               systemInstruction: buildSystemInstruction(
@@ -2058,7 +2094,8 @@ async function startServer() {
                 currentSimpleLanguage,
                 currentDepthLevel,
                 currentResponseFormat,
-                currentReturningContext
+                currentReturningContext,
+                currentContentFormat
               ),
             });
           }

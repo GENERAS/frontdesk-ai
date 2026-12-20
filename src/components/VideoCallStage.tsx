@@ -23,8 +23,10 @@ import {
   MicOff,
   Monitor,
   MonitorOff,
+  Pause,
   Phone,
   PhoneOff,
+  Play,
   RefreshCw,
   Send,
   Share2,
@@ -48,6 +50,7 @@ import type {
   AnalysisKind,
   BlackboardLesson,
   BlackboardQuiz,
+  ContentFormat,
   ConversationContextMemory,
   CopilotState,
   DocumentAnalysisResult,
@@ -182,6 +185,10 @@ interface VideoCallStageProps {
   postCallActive?: boolean;
   onContinueConversation?: () => void;
   onClosePostCall?: () => void;
+  contentFormat?: ContentFormat;
+  onContentFormatChange?: (format: ContentFormat) => void;
+  creatorAutoPaused?: boolean;
+  onToggleCreatorPause?: () => void;
 }
 
 const LANGUAGES: { code: LanguageCode; short: string; label: string }[] = [
@@ -339,6 +346,10 @@ export function VideoCallStage({
   postCallActive = false,
   onContinueConversation,
   onClosePostCall,
+  contentFormat = "conversation",
+  onContentFormatChange,
+  creatorAutoPaused = false,
+  onToggleCreatorPause,
 }: VideoCallStageProps) {
   const [textInput, setTextInput] = useState("");
   const [activeTab, setActiveTab] = useState<CompanionTab>("missions");
@@ -592,6 +603,57 @@ export function VideoCallStage({
                 <p className="text-[11px] text-teal-800 font-medium">
                   Using custom Face ID from API Settings.
                 </p>
+              )}
+
+              {onContentFormatChange && (
+                <div className="space-y-1.5 pt-2 border-t border-slate-200">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                      Delivery Mode
+                    </p>
+                    {contentFormat !== "conversation" && (
+                      <span className="text-[10px] font-semibold text-teal-700">
+                        Won&apos;t stop until done
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-1.5">
+                    {(
+                      [
+                        { id: "conversation", label: "Conversation", sub: "Normal chat" },
+                        { id: "youtube", label: "YouTube Video", sub: "Chapters · nonstop" },
+                        { id: "social", label: "Reels / TikTok", sub: "Hook · nonstop" },
+                        { id: "course", label: "Course Lesson", sub: "Full module" },
+                      ] as const
+                    ).map((opt) => {
+                      const active = contentFormat === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => onContentFormatChange(opt.id)}
+                          aria-pressed={active}
+                          className={`min-h-[42px] px-2.5 py-1.5 rounded-xl border text-left transition-colors ${
+                            active
+                              ? "bg-teal-700 border-teal-700 text-white"
+                              : "bg-white border-slate-200 text-slate-800 hover:border-teal-400"
+                          }`}
+                        >
+                          <span className="block text-xs font-semibold leading-tight">
+                            {opt.label}
+                          </span>
+                          <span
+                            className={`block text-[10px] leading-tight truncate ${
+                              active ? "text-teal-100" : "text-slate-500"
+                            }`}
+                          >
+                            {opt.sub}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
               )}
             </div>
 
@@ -1352,6 +1414,57 @@ export function VideoCallStage({
 
         {/* Signature Frosted Light Glass Bottom Dock (Matching Reference Mockup) */}
         <div className="relative z-20 safe-bottom px-3.5 sm:px-5 pt-2 flex flex-col items-center gap-2">
+          {/* Active Creator / Video Nonstop Delivery Pill */}
+          {isCallActive && contentFormat !== "conversation" && (
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-teal-900/85 text-white text-[11px] font-semibold backdrop-blur-md border border-teal-400/30 shadow-md">
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  creatorAutoPaused ? "bg-amber-300" : "bg-emerald-300 animate-pulse"
+                }`}
+              />
+              <span>
+                {contentFormat === "youtube"
+                  ? "YouTube"
+                  : contentFormat === "social"
+                    ? "Social Video"
+                    : "Course"}
+                {longFormPlan && longFormPlan.sections.length > 0
+                  ? ` · ${longFormPlan.sections.filter((s) => s.status === "completed").length}/${longFormPlan.sections.length}`
+                  : ""}
+                {creatorAutoPaused ? " · Listening (paused)" : " · Nonstop · Always listening"}
+              </span>
+              {onToggleCreatorPause && (
+                <button
+                  type="button"
+                  onClick={onToggleCreatorPause}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/20 hover:bg-white/30 text-[10px] font-bold transition-colors"
+                >
+                  {creatorAutoPaused ? (
+                    <>
+                      <Play className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Resume</span>
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="w-2.5 h-2.5" aria-hidden="true" />
+                      <span>Pause</span>
+                    </>
+                  )}
+                </button>
+              )}
+              {onContentFormatChange && (
+                <button
+                  type="button"
+                  onClick={() => onContentFormatChange("conversation")}
+                  aria-label="Exit nonstop video mode"
+                  className="text-white/75 hover:text-white pl-0.5"
+                >
+                  <X className="w-3 h-3" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Transparent recording privacy control (shown whenever recording is active) */}
           {isRecording && onToggleRecordUserFace && (
             <button
@@ -1467,6 +1580,15 @@ export function VideoCallStage({
                   className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-200 hover:bg-slate-300 text-slate-900 font-semibold whitespace-nowrap"
                 >
                   <span>Captions (.srt)</span>
+                </a>
+              )}
+              {lastRecording.chaptersTxtUrl && lastRecording.chaptersTxtFilename && (
+                <a
+                  href={lastRecording.chaptersTxtUrl}
+                  download={lastRecording.chaptersTxtFilename}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-emerald-100 hover:bg-emerald-200 text-emerald-950 font-semibold whitespace-nowrap"
+                >
+                  <span>Chapters ({lastRecording.chaptersCount})</span>
                 </a>
               )}
               <button
@@ -1706,10 +1828,19 @@ export function VideoCallStage({
                   onClick={onToggleMute}
                   disabled={!isCallActive}
                   aria-label={isMicActive ? "Mute microphone" : "Unmute microphone"}
+                  title={
+                    !isCallActive
+                      ? "Voice starts automatically when the call begins"
+                      : isMicActive
+                        ? "Voice is on · Tap to mute"
+                        : "Microphone muted · Tap to unmute"
+                  }
                   className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors disabled:opacity-40 ${
                     isCallActive && !isMicActive
                       ? "bg-amber-200 text-amber-950"
-                      : "bg-slate-900/6 hover:bg-slate-900/12 text-slate-900"
+                      : isCallActive && isMicActive
+                        ? "bg-teal-50 text-teal-800 border border-teal-200 hover:bg-teal-100"
+                        : "bg-slate-900/6 hover:bg-slate-900/12 text-slate-900"
                   }`}
                 >
                   {isMicActive ? (

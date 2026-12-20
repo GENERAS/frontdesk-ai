@@ -39,6 +39,13 @@ export type PresenterStatus =
 
 export type VoiceRouteMode = "simli-gemini" | "simli-ijwilab" | "gemini-fallback";
 
+export type ContentFormat = "conversation" | "youtube" | "social" | "course";
+
+export interface RecordedChapter {
+  title: string;
+  offsetMs: number;
+}
+
 export type GeminiVoiceName =
   | "Orus"
   | "Charon"
@@ -488,6 +495,7 @@ export type ClientLiveMessage =
       simpleLanguage?: boolean;
       depthLevel?: ExplanationDepth;
       responseFormat?: InteractionFormat;
+      contentFormat?: ContentFormat;
       returningUserContext?: ReturningUserContext;
     }
   | { type: "audio"; data: string }
@@ -502,5 +510,6 @@ export type ClientLiveMessage =
       simpleLanguage?: boolean;
       depthLevel?: ExplanationDepth;
       responseFormat?: InteractionFormat;
+      contentFormat?: ContentFormat;
       returningUserContext?: ReturningUserContext;
     };

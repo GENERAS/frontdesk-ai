@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
-import type { LanguageCode, TranscriptEntry } from "../types";
+import type { LanguageCode, RecordedChapter, TranscriptEntry } from "../types";
 import { getPresenterFrames } from "../lib/presenterFrames";
 
 export interface UseConversationRecorderOptions {
@@ -21,6 +21,7 @@ export interface UseConversationRecorderOptions {
   getAiOutputStream: () => MediaStream | null;
   latestTranscripts: TranscriptEntry[];
   presenterName: string;
+  chapters?: RecordedChapter[];
 }
 
 export interface RecordedConversation {
@@ -34,6 +35,9 @@ export interface RecordedConversation {
   transcriptSrtUrl: string | null;
   transcriptSrtFilename: string | null;
   transcriptCount: number;
+  chaptersTxtUrl: string | null;
+  chaptersTxtFilename: string | null;
+  chaptersCount: number;
 }
 
 const CANVAS_WIDTH = 1280;
@@ -137,11 +141,37 @@ function buildTranscriptFiles(
   };
 }
 
+function buildChaptersFile(
+  chapters: RecordedChapter[],
+  stamp: string
+): { url: string | null; filename: string | null; count: number } {
+  const valid = chapters
+    .filter((c) => c.title.trim().length > 0)
+    .sort((a, b) => a.offsetMs - b.offsetMs);
+  if (valid.length === 0) {
+    return { url: null, filename: null, count: 0 };
+  }
+  const normalized = valid.map((c, idx) => ({
+    title: c.title.trim(),
+    offsetMs: idx === 0 ? 0 : Math.max(0, c.offsetMs),
+  }));
+  const content = normalized
+    .map((c) => `${formatClock(c.offsetMs)} ${c.title}`)
+    .join("\n");
+  const blob = new Blob([content + "\n"], { type: "text/plain;charset=utf-8" });
+  return {
+    url: URL.createObjectURL(blob),
+    filename: `frontdesk-chapters-${stamp}.txt`,
+    count: normalized.length,
+  };
+}
+
 function revokeRecordingUrls(rec: RecordedConversation | null) {
   if (!rec) return;
   URL.revokeObjectURL(rec.url);
   if (rec.transcriptTxtUrl) URL.revokeObjectURL(rec.transcriptTxtUrl);
   if (rec.transcriptSrtUrl) URL.revokeObjectURL(rec.transcriptSrtUrl);
+  if (rec.chaptersTxtUrl) URL.revokeObjectURL(rec.chaptersTxtUrl);
 }
 
 function drawCoverImage(
@@ -319,6 +349,7 @@ export function useConversationRecorder({
   getAiOutputStream,
   latestTranscripts,
   presenterName,
+  chapters = [],
 }: UseConversationRecorderOptions) {
   const [isRecording, setIsRecording] = useState(false);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
@@ -354,6 +385,7 @@ export function useConversationRecorder({
     language,
     latestTranscripts,
     presenterName,
+    chapters,
   });
 
   useEffect(() => {
@@ -371,6 +403,7 @@ export function useConversationRecorder({
       language,
       latestTranscripts,
       presenterName,
+      chapters,
     };
   }, [
     showSimliVideo,
@@ -386,6 +419,7 @@ export function useConversationRecorder({
     language,
     latestTranscripts,
     presenterName,
+    chapters,
   ]);
 
   const cleanupStreams = useCallback(() => {
@@ -837,6 +871,10 @@ export function useConversationRecorder({
             stateRef.current.presenterName,
             stamp
           );
+          const chaptersBundle = buildChaptersFile(
+            stateRef.current.chapters,
+            stamp
+          );
           setLastRecording({
             url,
             filename: `frontdesk-conversation-${stamp}.${ext}`,
@@ -848,6 +886,9 @@ export function useConversationRecorder({
             transcriptSrtUrl: transcriptsBundle.srtUrl,
             transcriptSrtFilename: transcriptsBundle.srtFilename,
             transcriptCount: transcriptsBundle.count,
+            chaptersTxtUrl: chaptersBundle.url,
+            chaptersTxtFilename: chaptersBundle.filename,
+            chaptersCount: chaptersBundle.count,
           });
         }
       };
