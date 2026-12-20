@@ -69,6 +69,8 @@ import { AgentResearchPanel } from "./AgentResearchPanel";
 import { ClassroomBlackboardPanel } from "./ClassroomBlackboardPanel";
 import { DocumentAnalysisPanel } from "./DocumentAnalysisPanel";
 import { LongFormPlanPanel } from "./LongFormPlanPanel";
+import { FreeLiveAvatar } from "./FreeLiveAvatar";
+import { getPresenterFrames } from "../lib/presenterFrames";
 import type { RecordedConversation } from "../hooks/useConversationRecorder";
 
 function formatRecTime(totalSeconds: number): string {
@@ -76,9 +78,6 @@ function formatRecTime(totalSeconds: number): string {
   const s = totalSeconds % 60;
   return `${m}:${String(s).padStart(2, "0")}`;
 }
-
-const PRESENTER_PORTRAIT_URL =
-  "/assets/aistudio/image_7ea7fa5a.png";
 
 export type ActivePipFeed = "webcam" | "screen" | "screenshot" | "off";
 
@@ -342,7 +341,6 @@ export function VideoCallStage({
   onClosePostCall,
 }: VideoCallStageProps) {
   const [textInput, setTextInput] = useState("");
-  const [imageError, setImageError] = useState(false);
   const [activeTab, setActiveTab] = useState<CompanionTab>("missions");
   const [isMobileSheetOpen, setIsMobileSheetOpen] = useState(false);
   const screenshotInputRef = useRef<HTMLInputElement | null>(null);
@@ -366,6 +364,7 @@ export function VideoCallStage({
     MISSIONS.find((m) => m.id === mission) ?? MISSIONS[0];
   const activePresenter = PRESET_SIMLI_FACES.find((f) => f.id === simliFaceId);
   const activePresenterName = activePresenter?.name ?? "Custom Face";
+  const activePresenterGender: "male" | "female" = activePresenter?.gender ?? "male";
 
   const activeLevel = effectiveSpeaking
     ? Math.max(outputLevel, simliSpeaking ? 0.65 : 0)
@@ -499,13 +498,13 @@ export function VideoCallStage({
                         : `${activePresenterName} · ${voiceName} voice`}
                   </p>
                 </div>
-                {enableSimliAvatar && !dataSaver && !showSimliVideo && isCallActive && (
+                {enableSimliAvatar && !dataSaver && !showSimliVideo && isCallActive && onOpenSettings && (
                   <button
                     type="button"
                     onClick={onReconnectPresenter}
                     className="min-h-[32px] px-2.5 rounded-full bg-teal-700 hover:bg-teal-800 text-white text-[11px] font-semibold whitespace-nowrap shrink-0"
                   >
-                    Retry Live
+                    Retry HD
                   </button>
                 )}
               </div>
@@ -517,18 +516,26 @@ export function VideoCallStage({
                 <div className="grid grid-cols-3 gap-1.5">
                   {PRESET_SIMLI_FACES.map((face) => {
                     const selected = simliFaceId === face.id;
+                    const thumb = getPresenterFrames(face.name, face.gender);
                     return (
                       <button
                         key={face.id}
                         type="button"
                         onClick={() => onSelectPresenterFace(face.id)}
                         aria-pressed={selected}
-                        className={`min-h-[40px] px-2 py-1.5 rounded-xl border text-center transition-colors ${
+                        className={`min-h-[68px] px-1.5 py-2 rounded-xl border text-center flex flex-col items-center gap-1 transition-colors ${
                           selected
-                            ? "bg-teal-700 border-teal-700 text-white"
+                            ? "bg-teal-700 border-teal-700 text-white shadow-sm"
                             : "bg-white border-slate-200 text-slate-800 hover:border-teal-400"
                         }`}
                       >
+                        <img
+                          src={thumb.closed}
+                          alt={face.name}
+                          className={`w-9 h-9 rounded-full object-cover ${thumb.objectPosition} border ${
+                            selected ? "border-white/70" : "border-slate-200"
+                          }`}
+                        />
                         <span className="block text-xs font-semibold leading-tight">
                           {face.name}
                         </span>
@@ -998,23 +1005,27 @@ export function VideoCallStage({
 
       {/* Primary Full-Screen Live Human Call Stage */}
       <main className="relative flex-1 w-full h-[100dvh] lg:h-full bg-[#1C2126] lg:rounded-[32px] overflow-hidden shadow-xl flex flex-col">
-        {/* Opening Studio Portrait — ONLY visible on initial app open before interaction or recording */}
-        {!hasInteracted && !isCallActive && !isRecording && !dataSaver && !imageError && !showSimliVideo ? (
-          <img
-            src={PRESENTER_PORTRAIT_URL}
-            alt="FrontDesk Rwanda presenter"
-            referrerPolicy="no-referrer"
-            onError={() => setImageError(true)}
-            className="absolute inset-0 w-full h-full object-cover object-[50%_18%] transition-opacity duration-300 opacity-100"
+        {/* $0-Cost Browser-Native Live Presenter Stage (automatic whenever Simli HD video isn't connected) */}
+        {!showSimliVideo && !dataSaver ? (
+          <FreeLiveAvatar
+            presenterName={activePresenterName}
+            gender={activePresenterGender}
+            isSpeaking={effectiveSpeaking}
+            isListening={isMicActive}
+            isNodding={isNodding}
+            outputLevel={outputLevel}
+            inputLevel={inputLevel}
+            simliConnecting={simliState === "connecting"}
+            ownerNotice={onOpenSettings && simliState === "fallback" ? simliNote : null}
+            onOpenSettings={onOpenSettings}
+            onRetrySimli={enableSimliAvatar ? onReconnectPresenter : undefined}
           />
         ) : !showSimliVideo ? (
           <div className="absolute inset-0 bg-gradient-to-br from-[#0D1A18] via-[#112422] to-[#0B141A] flex flex-col items-center justify-center px-6 pb-48 sm:pb-44 pt-16 text-center">
-            {dataSaver && (
-              <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mb-5">
-                <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Data-Saver Audio Mode</span>
-              </div>
-            )}
+            <div className="flex items-center gap-2 text-xs font-medium text-amber-200 mb-5">
+              <WifiOff className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Data-Saver Audio Mode</span>
+            </div>
             <div className="flex items-center justify-center gap-2 h-16" aria-hidden="true">
               {barWeights.map((w, idx) => (
                 <span
@@ -1037,41 +1048,14 @@ export function VideoCallStage({
               {activePresenterName}
             </p>
             <p className="mt-1 text-xs font-medium text-slate-300">
-              {simliState === "connecting"
-                ? "Connecting live human presenter..."
-                : effectiveSpeaking
-                  ? "Speaking live"
-                  : isMicActive
-                    ? "Listening live"
-                    : isRecording
-                      ? "Recording audio & AI stage"
-                      : "FrontDesk AI"}
+              {effectiveSpeaking
+                ? "Speaking live"
+                : isMicActive
+                  ? "Listening live"
+                  : isRecording
+                    ? "Saving audio & AI stage"
+                    : "FrontDesk AI"}
             </p>
-            {simliState === "fallback" && !dataSaver && simliNote && (
-              <div className="mt-4 max-w-md rounded-2xl bg-black/50 border border-white/15 px-4 py-3 text-center space-y-2.5 backdrop-blur-sm">
-                <p className="text-xs text-slate-100 leading-relaxed">
-                  {simliNote}
-                </p>
-                <div className="flex items-center justify-center gap-2">
-                  {onOpenSettings && (
-                    <button
-                      type="button"
-                      onClick={onOpenSettings}
-                      className="px-3.5 py-1.5 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold transition-colors"
-                    >
-                      Add Simli Key
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={onReconnectPresenter}
-                    className="px-3.5 py-1.5 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors"
-                  >
-                    Retry
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         ) : null}
 
@@ -1508,9 +1492,9 @@ export function VideoCallStage({
             </div>
           )}
 
-          {/* Subtle non-blocking voice fallback hint (Simli notice is shown cleanly above in the fallback stage) */}
-          {voiceNotice && language === "rw" ? (
-            <div className="flex items-center gap-2 text-[11px] font-medium text-white/95 bg-black/55 backdrop-blur-sm px-3 py-1.5 rounded-full max-w-md">
+          {/* Owner-only subtle voice fallback hint (regular users hear Gemini voice seamlessly without error clutter) */}
+          {voiceNotice && language === "rw" && onOpenSettings ? (
+            <div className="flex items-center gap-2 text-[11px] font-medium text-white/95 bg-black/55 backdrop-blur-sm px-3 py-1 rounded-full max-w-md">
               <span className="truncate">{voiceNotice}</span>
             </div>
           ) : null}

@@ -519,9 +519,14 @@ export default function App() {
 
     hasGreetedThisCallRef.current = true;
     try {
+      const hasSimliCredentials = Boolean(
+        configStatus?.hasSimliKey || apiSettings.simliApiKeyOverride.trim()
+      );
       await Promise.all([
         live.ensureSession(),
-        !dataSaverRef.current ? simli.waitUntilReady(1800) : Promise.resolve(false),
+        !dataSaverRef.current && apiSettings.enableSimliAvatar && hasSimliCredentials
+          ? simli.waitUntilReady(1800)
+          : Promise.resolve(false),
       ]);
       const sourceKind =
         activeFeedRef.current === "webcam" ? "webcam" : "screen";
@@ -549,7 +554,7 @@ export default function App() {
     } catch {
       // Connection error already surfaced via live.errorMessage
     }
-  }, [live, simli]);
+  }, [apiSettings.enableSimliAvatar, apiSettings.simliApiKeyOverride, configStatus?.hasSimliKey, live, simli]);
 
   // Continuous 1 FPS smart JPEG streaming with signature diffing & 4s heartbeat
   useEffect(() => {
@@ -627,7 +632,10 @@ export default function App() {
     lowLightNoticedRef.current = false;
     setScreenBlockedBanner(false);
 
-    if (!dataSaverRef.current && apiSettings.enableSimliAvatar) {
+    const hasSimliCredentials = Boolean(
+      configStatus?.hasSimliKey || apiSettings.simliApiKeyOverride.trim()
+    );
+    if (!dataSaverRef.current && apiSettings.enableSimliAvatar && hasSimliCredentials) {
       void simli.startSimli();
     }
 
@@ -698,7 +706,10 @@ export default function App() {
       await live.startMicrophone();
       if (!hasGreetedThisCallRef.current) {
         hasGreetedThisCallRef.current = true;
-        if (!dataSaverRef.current && apiSettings.enableSimliAvatar) {
+        const hasSimliCredentials = Boolean(
+          configStatus?.hasSimliKey || apiSettings.simliApiKeyOverride.trim()
+        );
+        if (!dataSaverRef.current && apiSettings.enableSimliAvatar && hasSimliCredentials) {
           await simli.waitUntilReady(1800);
         }
         await live.sendTextPrompt(
@@ -713,7 +724,7 @@ export default function App() {
         );
       }
     }
-  }, [apiSettings.enableSimliAvatar, live, sendProactiveGreetingWithFrame, simli]);
+  }, [apiSettings.enableSimliAvatar, apiSettings.simliApiKeyOverride, configStatus?.hasSimliKey, live, sendProactiveGreetingWithFrame, simli]);
 
   const handleEndCall = useCallback(() => {
     if (recorder.isRecording) {
@@ -1081,16 +1092,19 @@ export default function App() {
   }, []);
 
   const handleToggleDataSaver = useCallback(() => {
+    const hasSimliCredentials = Boolean(
+      configStatus?.hasSimliKey || apiSettings.simliApiKeyOverride.trim()
+    );
     setDataSaver((prev) => {
       const next = !prev;
-      if (!next && live.isConnected && apiSettings.enableSimliAvatar) {
+      if (!next && live.isConnected && apiSettings.enableSimliAvatar && hasSimliCredentials) {
         setTimeout(() => {
           void simli.startSimli();
         }, 100);
       }
       return next;
     });
-  }, [apiSettings.enableSimliAvatar, live.isConnected, simli]);
+  }, [apiSettings.enableSimliAvatar, apiSettings.simliApiKeyOverride, configStatus?.hasSimliKey, live.isConnected, simli]);
 
   const handleSelectPresenterFace = useCallback(
     (faceId: string) => {
@@ -1107,11 +1121,14 @@ export default function App() {
       if (voiceChanged) {
         live.reconnectVoice(nextVoice);
       }
-      if (!dataSaverRef.current && isCallActiveRef.current) {
+      const hasSimliCredentials = Boolean(
+        configStatus?.hasSimliKey || apiSettings.simliApiKeyOverride.trim()
+      );
+      if (!dataSaverRef.current && isCallActiveRef.current && hasSimliCredentials) {
         void simli.startSimli(faceId, true);
       }
     },
-    [apiSettings.voiceName, live, simli]
+    [apiSettings.simliApiKeyOverride, apiSettings.voiceName, configStatus?.hasSimliKey, live, simli]
   );
 
   const handleSelectVoice = useCallback(
