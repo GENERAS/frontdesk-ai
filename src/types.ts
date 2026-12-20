@@ -362,6 +362,102 @@ export interface SupportTicketRecord {
   createdAt: number;
 }
 
+export type MemoryCategory =
+  | "summary"
+  | "preference"
+  | "project"
+  | "decision"
+  | "open_question"
+  | "task"
+  | "support"
+  | "history";
+
+export type RetentionDays = 0 | 30 | 90 | 365;
+
+export interface UserPrivacyProfile {
+  uid: string;
+  displayName: string;
+  memoryEnabled: boolean;
+  allowDatasetContribution: boolean;
+  retentionDays: RetentionDays;
+  preferredLanguage: LanguageCode;
+  preferredRegion: string;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface PersistentMemoryItem {
+  id: string;
+  ownerId: string;
+  category: MemoryCategory;
+  title: string;
+  content: string;
+  source: string;
+  language: LanguageCode;
+  permittedForGreeting: boolean;
+  sensitive: boolean;
+  retentionDays: RetentionDays;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ConversationSummaryItem {
+  id: string;
+  ownerId: string;
+  title: string;
+  summary: string;
+  language: LanguageCode;
+  topics: string[];
+  unfinishedTask: string;
+  openQuestion: string;
+  messageCount: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type DatasetLanguageId = "rw" | "rw-en" | "rw-fr" | "en" | "fr";
+export type DatasetNoiseClass =
+  | "clean"
+  | "indoor"
+  | "street"
+  | "wind"
+  | "crosstalk";
+export type DatasetSplit = "train" | "val" | "test";
+
+export interface KinyarwandaLanguageSample {
+  id: string;
+  contributorUid: string;
+  speakerSampleId: string;
+  datasetSplit: DatasetSplit;
+  transcript: string;
+  languageId: DatasetLanguageId;
+  regionNote: string;
+  noiseClass: DatasetNoiseClass;
+  conversationContext: string;
+  intendedMeaning: string;
+  hasAudioConsent: boolean;
+  consentConfirmed: boolean;
+  humanEvalScore: number;
+  humanEvalNote: string;
+  createdAt: number;
+}
+
+export interface ReturningUserContext {
+  isAuthenticated: boolean;
+  displayName?: string;
+  memories: Array<{
+    category: MemoryCategory;
+    title: string;
+    content: string;
+  }>;
+  recentConversations: Array<{
+    title: string;
+    summary: string;
+    unfinishedTask: string;
+    openQuestion: string;
+  }>;
+}
+
 export type ServerLiveMessage =
   | { type: "ready" }
   | { type: "status"; status: PresenterStatus }
@@ -392,6 +488,7 @@ export type ClientLiveMessage =
       simpleLanguage?: boolean;
       depthLevel?: ExplanationDepth;
       responseFormat?: InteractionFormat;
+      returningUserContext?: ReturningUserContext;
     }
   | { type: "audio"; data: string }
   | { type: "video"; data: string }
@@ -405,4 +502,5 @@ export type ClientLiveMessage =
       simpleLanguage?: boolean;
       depthLevel?: ExplanationDepth;
       responseFormat?: InteractionFormat;
+      returningUserContext?: ReturningUserContext;
     };

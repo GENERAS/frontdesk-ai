@@ -5,6 +5,7 @@ import {
   ArrowRight,
   BookmarkPlus,
   BookOpen,
+  Brain,
   Briefcase,
   Building2,
   Camera,
@@ -26,6 +27,7 @@ import {
   PhoneOff,
   RefreshCw,
   Send,
+  Share2,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -175,6 +177,12 @@ interface VideoCallStageProps {
   showDownloadOptions?: boolean;
   recordUserFace?: boolean;
   onToggleRecordUserFace?: () => void;
+  onOpenShare?: () => void;
+  onOpenMemory?: () => void;
+  isSignedIn?: boolean;
+  postCallActive?: boolean;
+  onContinueConversation?: () => void;
+  onClosePostCall?: () => void;
 }
 
 const LANGUAGES: { code: LanguageCode; short: string; label: string }[] = [
@@ -326,6 +334,12 @@ export function VideoCallStage({
   showDownloadOptions = false,
   recordUserFace = false,
   onToggleRecordUserFace,
+  onOpenShare,
+  onOpenMemory,
+  isSignedIn = false,
+  postCallActive = false,
+  onContinueConversation,
+  onClosePostCall,
 }: VideoCallStageProps) {
   const [textInput, setTextInput] = useState("");
   const [imageError, setImageError] = useState(false);
@@ -1112,6 +1126,33 @@ export function VideoCallStage({
               </a>
             )}
 
+            {onOpenShare && (
+              <button
+                type="button"
+                onClick={onOpenShare}
+                aria-label="Share FrontDesk Rwanda"
+                title="Share FrontDesk Rwanda"
+                className="min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+              >
+                <Share2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            )}
+
+            {onOpenMemory && (
+              <button
+                type="button"
+                onClick={onOpenMemory}
+                aria-label="Memory, privacy, and account"
+                title="Memory & Privacy"
+                className="relative min-h-[42px] min-w-[42px] rounded-full bg-black/35 backdrop-blur-md border border-white/20 text-white hover:bg-black/50 flex items-center justify-center transition-colors shrink-0"
+              >
+                <Brain className="w-4 h-4" aria-hidden="true" />
+                {isSignedIn && (
+                  <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-teal-300 ring-2 ring-slate-900" />
+                )}
+              </button>
+            )}
+
             {onOpenCompanyHub && (
               <button
                 type="button"
@@ -1326,7 +1367,53 @@ export function VideoCallStage({
             </button>
           )}
 
-          {/* Recorded conversation ready to download — shown ONLY after sound AND video are turned off */}
+          {/* Face-to-face Continue Conversation prompt shown after user ends a call */}
+          {postCallActive && !isCallActive && (
+            <div className="w-full max-w-md rounded-2xl bg-black/65 backdrop-blur-md border border-white/20 px-4 py-3 text-center text-white shadow-xl space-y-2.5">
+              <p className="text-xs sm:text-sm font-medium leading-relaxed">
+                {language === "rw"
+                  ? "Ikiganiro kirahagaze. Urashaka ko dukomeza imbonankubone cyangwa urabanza gufata video no gusangiza abandi?"
+                  : language === "fr"
+                    ? "Conversation en pause. Souhaitez-vous continuer face à face, ou enregistrer et partager ce moment ?"
+                    : "Conversation paused. Would you like to continue face-to-face, or save and share this clip?"}
+              </p>
+              <div className="flex items-center justify-center gap-2">
+                {onContinueConversation && (
+                  <button
+                    type="button"
+                    onClick={onContinueConversation}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold shadow-sm transition-colors"
+                  >
+                    <Phone className="w-3.5 h-3.5" aria-hidden="true" />
+                    <span>
+                      {language === "rw"
+                        ? "Komeza ikiganiro"
+                        : language === "fr"
+                          ? "Continuer"
+                          : "Continue conversation"}
+                    </span>
+                  </button>
+                )}
+                {onClosePostCall && (
+                  <button
+                    type="button"
+                    onClick={onClosePostCall}
+                    className="inline-flex items-center gap-1 px-3.5 py-2 rounded-full bg-white/15 hover:bg-white/25 text-white text-xs font-semibold transition-colors"
+                  >
+                    <span>
+                      {language === "rw"
+                        ? "Ndangije"
+                        : language === "fr"
+                          ? "Terminer"
+                          : "Finish"}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* Recorded conversation ready to download or share — shown ONLY after sound AND video are turned off */}
           {lastRecording && showDownloadOptions && !isRecording && (
             <div className="flex flex-wrap items-center justify-center gap-1.5 text-xs font-medium text-slate-900 bg-white/95 backdrop-blur-md border border-slate-200 px-3.5 py-2 rounded-2xl shadow-lg max-w-xl">
               <span className="tabular-nums font-semibold mr-1">
@@ -1340,6 +1427,16 @@ export function VideoCallStage({
                 <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
                 <span>Video</span>
               </a>
+              {onOpenShare && (
+                <button
+                  type="button"
+                  onClick={onOpenShare}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-teal-50 hover:bg-teal-100 text-teal-900 border border-teal-200 font-semibold whitespace-nowrap"
+                >
+                  <Share2 className="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>Share</span>
+                </button>
+              )}
               {lastRecording.transcriptTxtUrl && lastRecording.transcriptTxtFilename && (
                 <a
                   href={lastRecording.transcriptTxtUrl}

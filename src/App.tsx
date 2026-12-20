@@ -2,9 +2,13 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AccessibilityDrawer } from "./components/AccessibilityDrawer";
 import { ApiSettingsDrawer } from "./components/ApiSettingsDrawer";
 import { CompanyHubDrawer } from "./components/CompanyHubDrawer";
+import { FrontDeskLanding } from "./components/FrontDeskLanding";
+import { MemoryPrivacyDrawer } from "./components/MemoryPrivacyDrawer";
+import { ShareDialog } from "./components/ShareDialog";
 import { VideoCallStage, type ActivePipFeed } from "./components/VideoCallStage";
 import { useLiveSession } from "./hooks/useLiveSession";
 import { useConversationRecorder } from "./hooks/useConversationRecorder";
+import { useUserMemory } from "./hooks/useUserMemory";
 import {
   DEFAULT_MALE_FACE_ID,
   DEFAULT_VOICE_NAME,
@@ -126,11 +130,43 @@ function buildSmartOpeningCue(options: {
 export default function App() {
   const [mode, setMode] = useState<AppMode>("copilot");
   const [mission, setMission] = useState<MissionId>("live");
-  const [language, setLanguage] = useState<LanguageCode>(() => loadLanguagePref());
+  const [language, setLanguage] = useState<LanguageCode>(() => {
+    try {
+      const param = new URLSearchParams(window.location.search).get("lang");
+      if (param === "rw" || param === "en" || param === "fr") return param;
+    } catch {
+      // ignore
+    }
+    return loadLanguagePref();
+  });
+  const [sharedTopic] = useState<string>(() => {
+    try {
+      return (new URLSearchParams(window.location.search).get("topic") || "")
+        .trim()
+        .slice(0, 80);
+    } catch {
+      return "";
+    }
+  });
   const [dataSaver, setDataSaver] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
   const [isAccessibilityOpen, setIsAccessibilityOpen] = useState(false);
   const [isCompanyHubOpen, setIsCompanyHubOpen] = useState(false);
+  const [isShareOpen, setIsShareOpen] = useState(false);
+  const [isMemoryOpen, setIsMemoryOpen] = useState(false);
+  const [showLanding, setShowLanding] = useState<boolean>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get("view") === "app" || Boolean(params.get("topic")?.trim())) {
+        return false;
+      }
+    } catch {
+      // ignore
+    }
+    return true;
+  });
+  const [postCallActive, setPostCallActive] = useState(false);
+  const userMemory = useUserMemory(language);
   const [companyKb, setCompanyKb] = useState<CompanyKnowledgeBase | null>(null);
   const [projectEnquiries, setProjectEnquiries] = useState<
     ProjectEnquiryRecord[]
@@ -345,6 +381,7 @@ export default function App() {
     simpleLanguage: accessibilityPrefs.simpleLanguage,
     depthLevel: accessibilityPrefs.depthLevel,
     responseFormat: accessibilityPrefs.responseFormat,
+    returningUserContext: userMemory.returningUserContext,
     dataSaver,
     apiSettings,
     isSimliActive: simli.isSimliActive,
@@ -572,6 +609,7 @@ export default function App() {
   }, []);
 
   const handleStartCall = useCallback(async () => {
+    setPostCallActive(false);
     setIsCallActive(true);
     setCallStartedAt(Date.now());
     isCallActiveRef.current = true;
@@ -671,6 +709,38 @@ export default function App() {
     if (recorder.isRecording) {
       recorder.stopRecording();
     }
+    // Save private session summary for authenticated users who enabled persistent memory
+    if (
+      userMemory.user &&
+      userMemory.profile?.memoryEnabled &&
+      live.transcripts.length >= 2
+    ) {
+      const lastUserMsg = [...live.transcripts]
+        .reverse()
+        .find((t) => t.speaker === "user");
+      const lastAssistantMsg = [...live.transcripts]
+        .reverse()
+        .find((t) => t.speaker === "assistant");
+      const title =
+        conversationMemory?.currentSubject ||
+        conversationMemory?.mainObjective ||
+        sharedTopic ||
+        (lastUserMsg?.text || "FrontDesk Conversation").slice(0, 80);
+      const summary =
+        conversationMemory?.currentSubject
+          ? `Discussed ${conversationMemory.currentSubject}.${
+              lastAssistantMsg ? ` Last note: ${lastAssistantMsg.text.slice(0, 200)}` : ""
+            }`
+          : (lastAssistantMsg?.text || lastUserMsg?.text || "Conversation summary").slice(0, 360);
+      void userMemory.saveSession({
+        title,
+        summary,
+        topics: [conversationMemory?.currentSubject || sharedTopic || mission].filter(Boolean),
+        unfinishedTask: conversationMemory?.agreedNextSteps?.[0] || "",
+        openQuestion: conversationMemory?.unresolvedQuestions?.[0] || "",
+        messageCount: live.transcripts.length,
+      });
+    }
     setIsCallActive(false);
     setCallStartedAt(null);
     isCallActiveRef.current = false;
@@ -690,8 +760,22 @@ export default function App() {
       pipVideoRef.current.srcObject = null;
     }
     live.disconnectSession();
+    // Keep the live human presenter visible face-to-face asking if the user wants to continue
+    setPostCallActive(true);
+  }, [
+    conversationMemory,
+    live,
+    mission,
+    recorder,
+    sharedTopic,
+    stopScreenTracks,
+    userMemory,
+  ]);
+
+  const handleClosePostCall = useCallback(() => {
+    setPostCallActive(false);
     void simli.stopSimli();
-  }, [live, recorder, simli, stopScreenTracks]);
+  }, [simli]);
 
   const handleToggleCamera = useCallback(async () => {
     if (isCameraOn) {
@@ -1174,16 +1258,33 @@ export default function App() {
     };
   }, [stopScreenTracks]);
 
-  // Auto-start live presence shortly after initial open so opening portrait shows briefly on first paint, then switches into live conversation + auto-recording
+  const handleEnterConversation = useCallback(
+    (options?: { mission?: MissionId; language?: LanguageCode }) => {
+      if (options?.language) {
+        setLanguage(options.language);
+        saveLanguagePref(options.language);
+      }
+      if (options?.mission) {
+        setMission(options.mission);
+        const isTeach = options.mission === "teach";
+        setMode(isTeach ? "lecture" : "copilot");
+        setIsBlackboardOpen(isTeach);
+      }
+      setShowLanding(false);
+    },
+    []
+  );
+
+  // Auto-start live presence shortly after entering the conversation workspace (never while viewing the public landing page)
   useEffect(() => {
-    if (didAutoStartRef.current) return;
+    if (showLanding || didAutoStartRef.current) return;
     const timer = window.setTimeout(() => {
       if (didAutoStartRef.current || isCallActiveRef.current) return;
       didAutoStartRef.current = true;
       void handleStartCall();
     }, 500);
     return () => window.clearTimeout(timer);
-  }, [handleStartCall]);
+  }, [handleStartCall, showLanding]);
 
   // Unlock suspended WebAudio on the very first user gesture anywhere in the app
   useEffect(() => {
@@ -1378,6 +1479,20 @@ export default function App() {
 
   return (
     <div className={a11yClasses || undefined}>
+      {showLanding ? (
+        <FrontDeskLanding
+          user={userMemory.user}
+          authReady={userMemory.authReady}
+          onStartConversation={handleEnterConversation}
+          onSignIn={userMemory.signIn}
+          onOpenContactHub={() => {
+            setIsCompanyHubOpen(true);
+            loadCompanyHubData();
+          }}
+          signInError={userMemory.error}
+        />
+      ) : (
+        <>
       <VideoCallStage
         language={language}
         onLanguageChange={handleLanguageChange}
@@ -1487,7 +1602,50 @@ export default function App() {
         showDownloadOptions={isSoundAndVideoOff}
         recordUserFace={recordUserFace}
         onToggleRecordUserFace={() => setRecordUserFace((prev) => !prev)}
+        onOpenShare={() => setIsShareOpen(true)}
+        onOpenMemory={() => setIsMemoryOpen(true)}
+        isSignedIn={Boolean(userMemory.user)}
+        postCallActive={postCallActive}
+        onContinueConversation={() => void handleStartCall()}
+        onClosePostCall={handleClosePostCall}
       />
+
+      <ShareDialog
+        open={isShareOpen}
+        onClose={() => setIsShareOpen(false)}
+        language={language}
+        activeTopic={
+          conversationMemory?.currentSubject ||
+          sharedTopic ||
+          undefined
+        }
+        lastRecording={isSoundAndVideoOff ? recorder.lastRecording : null}
+      />
+
+      <MemoryPrivacyDrawer
+        open={isMemoryOpen}
+        onClose={() => setIsMemoryOpen(false)}
+        user={userMemory.user}
+        profile={userMemory.profile}
+        memories={userMemory.memories}
+        conversations={userMemory.conversations}
+        samples={userMemory.samples}
+        loading={userMemory.loading}
+        error={userMemory.error}
+        onClearError={userMemory.clearError}
+        onSignIn={userMemory.signIn}
+        onSignOut={userMemory.signOutUser}
+        onUpdateProfile={userMemory.updateProfile}
+        onCreateMemory={userMemory.createMemory}
+        onEditMemory={userMemory.editMemory}
+        onDeleteMemory={userMemory.removeMemory}
+        onDeleteConversation={userMemory.removeConversation}
+        onClearAllHistory={userMemory.clearAllHistory}
+        onAddSample={userMemory.addLanguageSample}
+        onDeleteSample={userMemory.removeLanguageSample}
+      />
+        </>
+      )}
 
       <CompanyHubDrawer
         isOpen={isCompanyHubOpen}

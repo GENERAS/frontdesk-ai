@@ -17,6 +17,7 @@ import type {
   ProactivityLevel,
   ProjectEnquiryRecord,
   ResearchResult,
+  ReturningUserContext,
   ServerLiveMessage,
   SupportTicketRecord,
   TranscriptEntry,
@@ -44,6 +45,7 @@ interface UseLiveSessionOptions {
   simpleLanguage: boolean;
   depthLevel: ExplanationDepth;
   responseFormat: InteractionFormat;
+  returningUserContext?: ReturningUserContext;
   dataSaver: boolean;
   apiSettings: ApiSettingsConfig;
   isSimliActive: boolean;
@@ -74,6 +76,7 @@ export function useLiveSession({
   simpleLanguage,
   depthLevel,
   responseFormat,
+  returningUserContext,
   dataSaver,
   apiSettings,
   isSimliActive,
@@ -120,6 +123,9 @@ export function useLiveSession({
   const simpleLanguageRef = useRef(simpleLanguage);
   const depthLevelRef = useRef(depthLevel);
   const responseFormatRef = useRef(responseFormat);
+  const returningUserContextRef = useRef<ReturningUserContext | undefined>(
+    returningUserContext
+  );
   const dataSaverRef = useRef(dataSaver);
   const isSimliActiveRef = useRef(isSimliActive);
   const ijwiKeyRef = useRef(apiSettings.ijwiLabApiKeyOverride);
@@ -175,6 +181,7 @@ export function useLiveSession({
     simpleLanguageRef.current = simpleLanguage;
     depthLevelRef.current = depthLevel;
     responseFormatRef.current = responseFormat;
+    returningUserContextRef.current = returningUserContext;
     dataSaverRef.current = dataSaver;
     isSimliActiveRef.current = isSimliActive;
     ijwiKeyRef.current = apiSettings.ijwiLabApiKeyOverride;
@@ -201,6 +208,7 @@ export function useLiveSession({
         simpleLanguage,
         depthLevel,
         responseFormat,
+        returningUserContext,
       };
       wsRef.current.send(JSON.stringify(msg));
     }
@@ -222,6 +230,7 @@ export function useLiveSession({
     simpleLanguage,
     depthLevel,
     responseFormat,
+    returningUserContext,
     dataSaver,
     isSimliActive,
     apiSettings.ijwiLabApiKeyOverride,
@@ -828,6 +837,7 @@ export function useLiveSession({
           simpleLanguage: simpleLanguageRef.current,
           depthLevel: depthLevelRef.current,
           responseFormat: responseFormatRef.current,
+          returningUserContext: returningUserContextRef.current,
         };
         ws.send(JSON.stringify(initMsg));
         setIsConnected(true);

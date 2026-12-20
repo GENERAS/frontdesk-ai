@@ -1,0 +1,377 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared hardened primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isValidLanguage(lang) {
+      return lang in ['rw', 'en', 'fr'];
+    }
+
+    function isValidRetention(days) {
+      return days in [0, 30, 90, 365];
+    }
+
+    // ---- Entity Validation Blueprints (safe on both create and update) ----
+    function isValidUserProfile(data) {
+      return data.uid is string
+        && data.uid == request.auth.uid
+        && isValidId(data.uid)
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.memoryEnabled is bool
+        && data.allowDatasetContribution is bool
+        && isValidRetention(data.retentionDays)
+        && isValidLanguage(data.preferredLanguage)
+        && data.preferredRegion is string
+        && data.preferredRegion.size() <= 80
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMemoryRecord(data) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.category in ['summary', 'preference', 'project', 'decision', 'open_question', 'task', 'support', 'history']
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.content is string
+        && data.content.size() >= 1
+        && data.content.size() <= 1200
+        && data.source is string
+        && data.source.size() >= 1
+        && data.source.size() <= 120
+        && isValidLanguage(data.language)
+        && data.permittedForGreeting is bool
+        && data.sensitive is bool
+        && isValidRetention(data.retentionDays)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidConversationRecord(data) {
+      return data.ownerId is string
+        && data.ownerId == request.auth.uid
+        && isValidId(data.ownerId)
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 180
+        && data.summary is string
+        && data.summary.size() >= 1
+        && data.summary.size() <= 1500
+        && isValidLanguage(data.language)
+        && data.topics is list
+        && data.topics.size() <= 8
+        && (data.topics.size() == 0 || (data.topics[0] is string && data.topics[0].size() <= 60))
+        && data.unfinishedTask is string
+        && data.unfinishedTask.size() <= 300
+        && data.openQuestion is string
+        && data.openQuestion.size() <= 300
+        && data.messageCount is number
+        && data.messageCount >= 0
+        && data.messageCount <= 5000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidKinyarwandaSample(data) {
+      return data.contributorUid is string
+        && data.contributorUid == request.auth.uid
+        && isValidId(data.contributorUid)
+        && data.speakerSampleId is string
+        && data.speakerSampleId.size() >= 4
+        && data.speakerSampleId.size() <= 64
+        && data.speakerSampleId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.datasetSplit in ['train', 'val', 'test']
+        && data.transcript is string
+        && data.transcript.size() >= 1
+        && data.transcript.size() <= 1000
+        && data.languageId in ['rw', 'rw-en', 'rw-fr', 'en', 'fr']
+        && data.regionNote is string
+        && data.regionNote.size() <= 80
+        && data.noiseClass in ['clean', 'indoor', 'street', 'wind', 'crosstalk']
+        && data.conversationContext is string
+        && data.conversationContext.size() <= 400
+        && data.intendedMeaning is string
+        && data.intendedMeaning.size() <= 400
+        && data.hasAudioConsent is bool
+        && data.consentConfirmed == true
+        && data.humanEvalScore is number
+        && data.humanEvalScore >= 0
+        && data.humanEvalScore <= 5
+        && data.humanEvalNote is string
+        && data.humanEvalNote.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    // ---- Private User Profile & Privacy Settings ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && incoming().keys().hasAll([
+          'uid',
+          'displayName',
+          'memoryEnabled',
+          'allowDatasetContribution',
+          'retentionDays',
+          'preferredLanguage',
+          'preferredRegion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && incoming().keys().hasOnly([
+          'uid',
+          'displayName',
+          'memoryEnabled',
+          'allowDatasetContribution',
+          'retentionDays',
+          'preferredLanguage',
+          'preferredRegion',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidUserProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'displayName',
+          'memoryEnabled',
+          'allowDatasetContribution',
+          'retentionDays',
+          'preferredLanguage',
+          'preferredRegion',
+          'updatedAt'
+        ]);
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // ---- Private Conversational Memories ----
+      match /memories/{memoryId} {
+        allow get: if isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && incoming().keys().hasAll([
+            'ownerId',
+            'category',
+            'title',
+            'content',
+            'source',
+            'language',
+            'permittedForGreeting',
+            'sensitive',
+            'retentionDays',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId',
+            'category',
+            'title',
+            'content',
+            'source',
+            'language',
+            'permittedForGreeting',
+            'sensitive',
+            'retentionDays',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidMemoryRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(memoryId)
+          && isOwner(userId)
+          && isValidMemoryRecord(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'category',
+            'title',
+            'content',
+            'source',
+            'language',
+            'permittedForGreeting',
+            'sensitive',
+            'retentionDays',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(memoryId) && isOwner(userId);
+      }
+
+      // ---- Private Conversation Summaries ----
+      match /conversations/{conversationId} {
+        allow get: if isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && incoming().keys().hasAll([
+            'ownerId',
+            'title',
+            'summary',
+            'language',
+            'topics',
+            'unfinishedTask',
+            'openQuestion',
+            'messageCount',
+            'createdAt',
+            'updatedAt'
+          ])
+          && incoming().keys().hasOnly([
+            'ownerId',
+            'title',
+            'summary',
+            'language',
+            'topics',
+            'unfinishedTask',
+            'openQuestion',
+            'messageCount',
+            'createdAt',
+            'updatedAt'
+          ])
+          && isValidConversationRecord(incoming())
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isValidId(userId)
+          && isValidId(conversationId)
+          && isOwner(userId)
+          && isValidConversationRecord(incoming())
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'summary',
+            'language',
+            'topics',
+            'unfinishedTask',
+            'openQuestion',
+            'messageCount',
+            'updatedAt'
+          ]);
+
+        allow delete: if isValidId(userId) && isValidId(conversationId) && isOwner(userId);
+      }
+    }
+
+    // ---- Strictly Consented Kinyarwanda Language Improvement Dataset ----
+    match /kinyarwandaSamples/{sampleId} {
+      allow get: if isValidId(sampleId)
+        && isVerified()
+        && existing().contributorUid == request.auth.uid;
+
+      allow list: if isVerified() && resource.data.contributorUid == request.auth.uid;
+
+      allow create: if isValidId(sampleId)
+        && isVerified()
+        && incoming().keys().hasAll([
+          'contributorUid',
+          'speakerSampleId',
+          'datasetSplit',
+          'transcript',
+          'languageId',
+          'regionNote',
+          'noiseClass',
+          'conversationContext',
+          'intendedMeaning',
+          'hasAudioConsent',
+          'consentConfirmed',
+          'humanEvalScore',
+          'humanEvalNote',
+          'createdAt'
+        ])
+        && incoming().keys().hasOnly([
+          'contributorUid',
+          'speakerSampleId',
+          'datasetSplit',
+          'transcript',
+          'languageId',
+          'regionNote',
+          'noiseClass',
+          'conversationContext',
+          'intendedMeaning',
+          'hasAudioConsent',
+          'consentConfirmed',
+          'humanEvalScore',
+          'humanEvalNote',
+          'createdAt'
+        ])
+        && isValidKinyarwandaSample(incoming())
+        && incoming().createdAt == request.time
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.allowDatasetContribution == true;
+
+      allow update: if isValidId(sampleId)
+        && isVerified()
+        && existing().contributorUid == request.auth.uid
+        && isValidKinyarwandaSample(incoming())
+        && incoming().contributorUid == existing().contributorUid
+        && incoming().speakerSampleId == existing().speakerSampleId
+        && incoming().datasetSplit == existing().datasetSplit
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'transcript',
+          'languageId',
+          'regionNote',
+          'noiseClass',
+          'conversationContext',
+          'intendedMeaning',
+          'humanEvalScore',
+          'humanEvalNote'
+        ]);
+
+      allow delete: if isValidId(sampleId)
+        && isVerified()
+        && existing().contributorUid == request.auth.uid;
+    }
+  }
+}

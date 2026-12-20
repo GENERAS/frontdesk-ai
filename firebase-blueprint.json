@@ -1,0 +1,294 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account preferences, persistent memory controls, retention settings, and explicit dataset consent flag.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "memoryEnabled": {
+          "type": "boolean"
+        },
+        "allowDatasetContribution": {
+          "type": "boolean"
+        },
+        "retentionDays": {
+          "type": "number",
+          "enum": [0, 30, 90, 365]
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "enum": ["rw", "en", "fr"]
+        },
+        "preferredRegion": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "memoryEnabled",
+        "allowDatasetContribution",
+        "retentionDays",
+        "preferredLanguage",
+        "preferredRegion",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MemoryRecord": {
+      "title": "MemoryRecord",
+      "description": "User-owned conversational memory item with category, source, privacy sensitivity flag, and greeting permission.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": [
+            "summary",
+            "preference",
+            "project",
+            "decision",
+            "open_question",
+            "task",
+            "support",
+            "history"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1200
+        },
+        "source": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "language": {
+          "type": "string",
+          "enum": ["rw", "en", "fr"]
+        },
+        "permittedForGreeting": {
+          "type": "boolean"
+        },
+        "sensitive": {
+          "type": "boolean"
+        },
+        "retentionDays": {
+          "type": "number",
+          "enum": [0, 30, 90, 365]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "category",
+        "title",
+        "content",
+        "source",
+        "language",
+        "permittedForGreeting",
+        "sensitive",
+        "retentionDays",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ConversationRecord": {
+      "title": "ConversationRecord",
+      "description": "Summary of a completed conversation session enabling contextual continuity for authenticated returning users.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "language": {
+          "type": "string",
+          "enum": ["rw", "en", "fr"]
+        },
+        "topics": {
+          "type": "array"
+        },
+        "unfinishedTask": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "openQuestion": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "messageCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "summary",
+        "language",
+        "topics",
+        "unfinishedTask",
+        "openQuestion",
+        "messageCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "KinyarwandaSample": {
+      "title": "KinyarwandaSample",
+      "description": "Explicitly consented, speaker-independent Kinyarwanda language improvement sample with split separation and human evaluation.",
+      "type": "object",
+      "properties": {
+        "contributorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "speakerSampleId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "datasetSplit": {
+          "type": "string",
+          "enum": ["train", "val", "test"]
+        },
+        "transcript": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "languageId": {
+          "type": "string",
+          "enum": ["rw", "rw-en", "rw-fr", "en", "fr"]
+        },
+        "regionNote": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "noiseClass": {
+          "type": "string",
+          "enum": ["clean", "indoor", "street", "wind", "crosstalk"]
+        },
+        "conversationContext": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "intendedMeaning": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "hasAudioConsent": {
+          "type": "boolean"
+        },
+        "consentConfirmed": {
+          "type": "boolean"
+        },
+        "humanEvalScore": {
+          "type": "number"
+        },
+        "humanEvalNote": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "contributorUid",
+        "speakerSampleId",
+        "datasetSplit",
+        "transcript",
+        "languageId",
+        "regionNote",
+        "noiseClass",
+        "conversationContext",
+        "intendedMeaning",
+        "hasAudioConsent",
+        "consentConfirmed",
+        "humanEvalScore",
+        "humanEvalNote",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile and memory/privacy preferences."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryRecord" },
+      "description": "Private user-specific conversational memory records."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/ConversationRecord" },
+      "description": "Private session summaries for contextual returning-user continuity."
+    },
+    "/kinyarwandaSamples/{sampleId}": {
+      "schema": { "$ref": "#/entities/KinyarwandaSample" },
+      "description": "Strictly consented, speaker-independent Kinyarwanda language evaluation and improvement samples."
+    }
+  }
+}

@@ -40,6 +40,7 @@ import type {
   ProjectEnquiryRecord,
   ResearchResult,
   ResearchSource,
+  ReturningUserContext,
   ServerConfigStatus,
   ServerLiveMessage,
   SupportTicketRecord,
@@ -570,6 +571,40 @@ async function runGroundedResearch(
   };
 }
 
+function buildReturningUserPromptSection(ctx?: ReturningUserContext): string {
+  if (!ctx || !ctx.isAuthenticated) {
+    return "RETURNING-USER STATUS: UNAUTHENTICATED GUEST. Do NOT claim to recognize this user, do NOT pretend to remember past sessions, and do NOT expose any other user's history.";
+  }
+  const safeName = (ctx.displayName || "").replace(/[\r\n]/g, " ").trim().slice(0, 80);
+  const memLines = (ctx.memories || [])
+    .slice(0, 6)
+    .map(
+      (m) =>
+        `- [${m.category}] ${(m.title || "").slice(0, 120)}: ${(m.content || "").slice(0, 320)}`
+    );
+  const convLines = (ctx.recentConversations || [])
+    .slice(0, 3)
+    .map(
+      (c) =>
+        `- Session "${(c.title || "").slice(0, 120)}": ${(c.summary || "").slice(0, 260)}${
+          c.unfinishedTask ? ` | Next step: ${c.unfinishedTask.slice(0, 180)}` : ""
+        }${c.openQuestion ? ` | Open question: ${c.openQuestion.slice(0, 180)}` : ""}`
+    );
+
+  if (memLines.length === 0 && convLines.length === 0) {
+    return `RETURNING-USER STATUS: Authenticated user${safeName ? ` (${safeName})` : ""}. No saved memories are currently enabled or permitted for greeting. Do not fabricate past conversations.`;
+  }
+
+  return [
+    `RETURNING-USER CONTEXT (AUTHENTICATED${safeName ? `: ${safeName}` : ""}):`,
+    "Only mention previous items that are genuinely relevant and helpful to the user's current turn. Give a short, warm contextual welcome when starting, avoid repeating already-answered questions, and never pretend to remember anything not listed below.",
+    memLines.length > 0 ? `Permitted saved memories:\n${memLines.join("\n")}` : "",
+    convLines.length > 0 ? `Recent session summaries:\n${convLines.join("\n")}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
+
 function buildSystemInstruction(
   mode: AppMode,
   language: LanguageCode,
@@ -577,14 +612,15 @@ function buildSystemInstruction(
   proactivity: ProactivityLevel = "helpful",
   simpleLanguage = false,
   depthLevel: ExplanationDepth = 2,
-  responseFormat: InteractionFormat = "auto"
+  responseFormat: InteractionFormat = "auto",
+  returningUserContext?: ReturningUserContext
 ): string {
   const languageDirective =
     language === "rw"
-      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly, clearly, and naturally using authentic expressions when helpful. Understand natural Rwandan code-switching with English/French terms seamlessly. Output plain spoken sentences only (no markdown, bullets, or asterisks)."
+      ? "ACTIVE SPOKEN LANGUAGE: Kinyarwanda. Speak warmly, clearly, and naturally in everyday spoken Rwandan Kinyarwanda (formal or informal matching the user). Do NOT translate English word-by-word or force stiff textbook Kinyarwanda. Understand regional vocabulary, pronunciation differences, common idioms/proverbs, slang, conversational shortcuts, and seamless Kinyarwanda-English or Kinyarwanda-French code-switching from context. If a spoken phrase is ambiguous, ask one brief clarifying question instead of guessing. Output plain spoken sentences only (no markdown, bullets, or asterisks)."
       : language === "fr"
-        ? "ACTIVE SPOKEN LANGUAGE: French. Speak clearly, naturally, and attentively. Understand Kinyarwanda or English code-switched terms seamlessly."
-        : "ACTIVE SPOKEN LANGUAGE: English. Speak clearly, naturally, and attentively. Understand Kinyarwanda or French code-switched terms seamlessly.";
+        ? "ACTIVE SPOKEN LANGUAGE: French. Speak clearly, naturally, and attentively. Understand Kinyarwanda or English code-switched terms, idioms, and Rwandan context seamlessly without literal translation."
+        : "ACTIVE SPOKEN LANGUAGE: English. Speak clearly, naturally, and attentively. Understand Kinyarwanda or French code-switched terms, idioms, and Rwandan context seamlessly without literal translation.";
 
   const proactivityDirective =
     proactivity === "quiet"
@@ -673,12 +709,15 @@ function buildSystemInstruction(
   };
 
   const kbSection = buildKnowledgePromptSection(companyKb);
+  const returningSection = buildReturningUserPromptSection(returningUserContext);
+  const kinyarwandaIntel =
+    "KINYARWANDA INTELLIGENCE & CONTINUITY: Interpret meaning and intent rather than literal words. Adapt tone, register (formal/informal), and speaking pace to the user. Handle Kinyarwanda-English and Kinyarwanda-French code-switching effortlessly. When someone pauses, resumes after an interruption, or refers back to an earlier topic ('ibyo twavuganye'), reconnect smoothly without re-asking answered questions. Never use voice similarity as proof of identity.";
 
   if (mode === "lecture" && mission === "live") {
-    return `${coreInstruction}\n\n${kbSection}\n\n${missionDirectives.teach}`;
+    return `${coreInstruction}\n\n${kinyarwandaIntel}\n\n${returningSection}\n\n${kbSection}\n\n${missionDirectives.teach}`;
   }
 
-  return `${coreInstruction}\n\n${kbSection}\n\n${missionDirectives[mission] ?? missionDirectives.live}`;
+  return `${coreInstruction}\n\n${kinyarwandaIntel}\n\n${returningSection}\n\n${kbSection}\n\n${missionDirectives[mission] ?? missionDirectives.live}`;
 }
 
 function sendJson(ws: WebSocket, msg: ServerLiveMessage) {
@@ -1403,6 +1442,7 @@ async function startServer() {
     let currentSimpleLanguage = false;
     let currentDepthLevel: ExplanationDepth = 2;
     let currentResponseFormat: InteractionFormat = "auto";
+    let currentReturningContext: ReturningUserContext | undefined = undefined;
     let sessionStarting = false;
     const pendingMessages: ClientLiveMessage[] = [];
 
@@ -1437,7 +1477,8 @@ async function startServer() {
       proactivity: ProactivityLevel = "helpful",
       simpleLanguage = false,
       depthLevel: ExplanationDepth = 2,
-      responseFormat: InteractionFormat = "auto"
+      responseFormat: InteractionFormat = "auto",
+      returningUserContext?: ReturningUserContext
     ) => {
       if (session || sessionStarting || isClosing) return;
       sessionStarting = true;
@@ -1448,6 +1489,7 @@ async function startServer() {
       currentSimpleLanguage = simpleLanguage;
       currentDepthLevel = depthLevel;
       currentResponseFormat = responseFormat;
+      currentReturningContext = returningUserContext;
       const safeVoice: GeminiVoiceName = ALLOWED_VOICES.has(voiceName)
         ? voiceName
         : "Orus";
@@ -1500,7 +1542,8 @@ async function startServer() {
               proactivity,
               simpleLanguage,
               depthLevel,
-              responseFormat
+              responseFormat,
+              returningUserContext
             ),
           },
           callbacks: {
@@ -1906,7 +1949,8 @@ async function startServer() {
           msg.proactivity ?? "helpful",
           Boolean(msg.simpleLanguage),
           initDepth,
-          msg.responseFormat ?? "auto"
+          msg.responseFormat ?? "auto",
+          msg.returningUserContext
         );
         return;
       }
@@ -1951,6 +1995,13 @@ async function startServer() {
               : currentDepthLevel;
           const nextFormat: InteractionFormat =
             msg.responseFormat ?? currentResponseFormat;
+          const nextReturning =
+            msg.returningUserContext !== undefined
+              ? msg.returningUserContext
+              : currentReturningContext;
+          const returningChanged =
+            JSON.stringify(nextReturning ?? null) !==
+            JSON.stringify(currentReturningContext ?? null);
           if (
             msg.mode !== currentMode ||
             msg.language !== currentLanguage ||
@@ -1958,7 +2009,8 @@ async function startServer() {
             nextProactivity !== currentProactivity ||
             nextSimple !== currentSimpleLanguage ||
             nextDepth !== currentDepthLevel ||
-            nextFormat !== currentResponseFormat
+            nextFormat !== currentResponseFormat ||
+            returningChanged
           ) {
             currentMode = msg.mode;
             currentLanguage = msg.language;
@@ -1967,6 +2019,7 @@ async function startServer() {
             currentSimpleLanguage = nextSimple;
             currentDepthLevel = nextDepth;
             currentResponseFormat = nextFormat;
+            currentReturningContext = nextReturning;
             session.sendContextUpdate({
               systemInstruction: buildSystemInstruction(
                 currentMode,
@@ -1975,7 +2028,8 @@ async function startServer() {
                 currentProactivity,
                 currentSimpleLanguage,
                 currentDepthLevel,
-                currentResponseFormat
+                currentResponseFormat,
+                currentReturningContext
               ),
             });
           }
