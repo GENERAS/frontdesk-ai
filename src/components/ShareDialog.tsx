@@ -20,14 +20,40 @@ interface ShareDialogProps {
   lastRecording?: RecordedConversation | null;
 }
 
-function buildShareUrl(language: LanguageCode, topic?: string): string {
-  const base = `${window.location.origin}${window.location.pathname}`;
+const PUBLIC_APP_ORIGIN = "https://frontdeskairwanda.vercel.app";
+
+function isPrivatePreviewHost(hostname: string): boolean {
+  const lower = hostname.toLowerCase();
+  return (
+    lower.startsWith("ais-dev-") ||
+    lower.startsWith("ais-pre-") ||
+    lower === "localhost" ||
+    lower === "127.0.0.1"
+  );
+}
+
+function buildShareUrl(language: LanguageCode, topic?: string): {
+  url: string;
+  usedPublicFallback: boolean;
+} {
+  const usedPublicFallback =
+    typeof window !== "undefined" &&
+    isPrivatePreviewHost(window.location.hostname);
+  const origin =
+    typeof window === "undefined" || usedPublicFallback
+      ? PUBLIC_APP_ORIGIN
+      : window.location.origin;
+  const pathname =
+    typeof window === "undefined" || usedPublicFallback
+      ? "/"
+      : window.location.pathname;
+  const base = `${origin}${pathname}`;
   const params = new URLSearchParams();
   params.set("lang", language);
   if (topic && topic.trim()) {
     params.set("topic", topic.trim().slice(0, 80));
   }
-  return `${base}?${params.toString()}`;
+  return { url: `${base}?${params.toString()}`, usedPublicFallback };
 }
 
 function buildShareMessage(
@@ -70,7 +96,7 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
   const [copiedCaption, setCopiedCaption] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
 
-  const shareUrl = useMemo(
+  const { url: shareUrl, usedPublicFallback } = useMemo(
     () => buildShareUrl(language, activeTopic),
     [activeTopic, language]
   );
@@ -219,6 +245,11 @@ export const ShareDialog: React.FC<ShareDialogProps> = ({
                 )}
               </button>
             </div>
+            {usedPublicFallback && (
+              <p className="px-3 py-2 bg-teal-950/50 border-t border-teal-500/25 text-[11px] text-teal-100 leading-snug">
+                Using the public link so anyone on mobile can open it without signing in.
+              </p>
+            )}
           </div>
 
           {/* Share Recorded Video Section (when a clip is ready) */}

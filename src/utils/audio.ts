@@ -3,6 +3,15 @@
  * and gapless audio playback utilities.
  */
 
+export function uint8ToBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
 export function float32ToPcm16Base64(float32: Float32Array): string {
   const buffer = new ArrayBuffer(float32.length * 2);
   const view = new DataView(buffer);
@@ -10,13 +19,25 @@ export function float32ToPcm16Base64(float32: Float32Array): string {
     const clamped = Math.max(-1, Math.min(1, float32[i]));
     view.setInt16(i * 2, clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff, true);
   }
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  const chunkSize = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  return uint8ToBase64(new Uint8Array(buffer));
+}
+
+export function createSafeAudioContext(sampleRate?: number): AudioContext {
+  const AudioCtx =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext })
+      .webkitAudioContext;
+  if (!AudioCtx) {
+    throw new Error("Web Audio is not supported on this browser.");
   }
-  return btoa(binary);
+  if (sampleRate) {
+    try {
+      return new AudioCtx({ sampleRate });
+    } catch {
+      return new AudioCtx();
+    }
+  }
+  return new AudioCtx();
 }
 
 export function pcm16Base64ToFloat32(base64: string): Float32Array {
@@ -74,7 +95,7 @@ let sharedDecodeCtx: AudioContext | null = null;
 
 function getSharedDecodeCtx(): AudioContext {
   if (!sharedDecodeCtx || sharedDecodeCtx.state === "closed") {
-    sharedDecodeCtx = new AudioContext();
+    sharedDecodeCtx = createSafeAudioContext();
   }
   return sharedDecodeCtx;
 }
@@ -126,7 +147,7 @@ export class PcmAudioPlayer {
 
   public ensureContext(): AudioContext {
     if (!this.ctx) {
-      this.ctx = new AudioContext({ sampleRate: 24000 });
+      this.ctx = createSafeAudioContext(24000);
       this.analyser = this.ctx.createAnalyser();
       this.analyser.fftSize = 256;
       this.analyser.smoothingTimeConstant = 0.25;

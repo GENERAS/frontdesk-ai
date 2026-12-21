@@ -26,10 +26,13 @@ import type {
 } from "../types";
 import {
   computeRmsLevel,
+  createSafeAudioContext,
   decodeAudioBlobTo16kPcm16,
   float32ToPcm16Base64,
   gemini24kBase64ToSimli16kPcm16,
   PcmAudioPlayer,
+  resampleFloat32To16kPcm16Bytes,
+  uint8ToBase64,
 } from "../utils/audio";
 import {
   getApiUrl,
@@ -757,7 +760,7 @@ export function useLiveSession({
           throw new Error("No audio track available in microphone stream.");
         }
 
-        const inputCtx = new AudioContext({ sampleRate: 16000 });
+        const inputCtx = createSafeAudioContext(16000);
         inputAudioCtxRef.current = inputCtx;
         if (inputCtx.state === "suspended") {
           await inputCtx.resume();
@@ -803,7 +806,12 @@ export function useLiveSession({
           }
 
           if (wsRef.current?.readyState === WebSocket.OPEN) {
-            const base64 = float32ToPcm16Base64(samples);
+            const base64 =
+              inputCtx.sampleRate === 16000
+                ? float32ToPcm16Base64(samples)
+                : uint8ToBase64(
+                    resampleFloat32To16kPcm16Bytes(samples, inputCtx.sampleRate)
+                  );
             const payload: ClientLiveMessage = { type: "audio", data: base64 };
             wsRef.current.send(JSON.stringify(payload));
           }
