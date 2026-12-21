@@ -25,6 +25,7 @@ import type { User } from "firebase/auth";
 import type { LanguageCode, MissionId } from "../types";
 import { getPresenterFrames } from "../lib/presenterFrames";
 import { PRESET_SIMLI_FACES } from "../hooks/useSimliPresenter";
+import { FrontDeskAboutPage } from "./FrontDeskAboutPage";
 
 interface FrontDeskLandingProps {
   user: User | null;
@@ -393,6 +394,15 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
   signInError,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activePage, setActivePage] = useState<"home" | "about">(() => {
+    if (typeof window === "undefined") return "home";
+    const params = new URLSearchParams(window.location.search);
+    return params.get("page") === "about" ||
+      window.location.pathname === "/about" ||
+      window.location.hash === "#about-page"
+      ? "about"
+      : "home";
+  });
   const [previewTab, setPreviewTab] = useState<PreviewTab>("conversation");
   const [selectedHeroPresenterName, setSelectedHeroPresenterName] = useState("Elena");
   const [activeStageIdx, setActiveStageIdx] = useState(0);
@@ -421,8 +431,46 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
     }
   };
 
+  const openPage = (page: "home" | "about") => {
+    setMobileMenuOpen(false);
+    setActivePage(page);
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        if (page === "about") {
+          url.searchParams.set("page", "about");
+        } else {
+          url.searchParams.delete("page");
+        }
+        window.history.replaceState({}, "", url.toString());
+      } catch {
+        // ignore history restrictions in sandboxed frames
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  };
+
   const scrollToSection = (id: string) => {
     setMobileMenuOpen(false);
+    if (activePage !== "home") {
+      setActivePage("home");
+      if (typeof window !== "undefined") {
+        try {
+          const url = new URL(window.location.href);
+          url.searchParams.delete("page");
+          window.history.replaceState({}, "", url.toString());
+        } catch {
+          // ignore
+        }
+        window.setTimeout(() => {
+          document.getElementById(id)?.scrollIntoView({
+            behavior: "smooth",
+            block: "start",
+          });
+        }, 60);
+      }
+      return;
+    }
     const el = document.getElementById(id);
     if (el) {
       el.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -439,7 +487,7 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
             href="#top"
             onClick={(e) => {
               e.preventDefault();
-              window.scrollTo({ top: 0, behavior: "smooth" });
+              openPage("home");
             }}
             className="font-display text-xl font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
           >
@@ -481,8 +529,13 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection("about")}
-              className="hover:text-slate-950 transition-colors whitespace-nowrap shrink-0"
+              onClick={() => openPage("about")}
+              aria-current={activePage === "about" ? "page" : undefined}
+              className={`transition-colors whitespace-nowrap shrink-0 ${
+                activePage === "about"
+                  ? "text-teal-800 font-semibold"
+                  : "hover:text-slate-950"
+              }`}
             >
               About
             </button>
@@ -562,8 +615,13 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => scrollToSection("about")}
-                className="py-2.5 text-left hover:text-slate-950"
+                onClick={() => openPage("about")}
+                aria-current={activePage === "about" ? "page" : undefined}
+                className={`py-2.5 text-left ${
+                  activePage === "about"
+                    ? "text-teal-800 font-semibold"
+                    : "hover:text-slate-950"
+                }`}
               >
                 About
               </button>
@@ -598,6 +656,13 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
         )}
       </header>
 
+      {activePage === "about" ? (
+        <FrontDeskAboutPage
+          onBackHome={() => openPage("home")}
+          onStartConversation={() => onStartConversation()}
+          onOpenContactHub={onOpenContactHub}
+        />
+      ) : (
       <main id="top">
         {signInError && (
           <div className="max-w-6xl mx-auto px-5 sm:px-8 pt-4">
@@ -1341,10 +1406,17 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
                 Clear boundaries you can inspect and control
               </h2>
               <p className="mt-4 text-base sm:text-[1.125rem] text-slate-600 leading-[1.65]">
-                FrontDesk AI is built by FrontDesk Technology in Kigali, Rwanda.
-                It is designed to be genuinely helpful while staying honest
-                about what it is and what it cannot guarantee.
+                FrontDesk AI is built by FrontDesk Technology in Kigali, Rwanda —
+                guided by our philosophy: Technology. Systems. Growth.
               </p>
+              <button
+                type="button"
+                onClick={() => openPage("about")}
+                className="mt-6 min-h-[44px] inline-flex items-center gap-2 text-[15px] font-semibold text-teal-700 hover:text-teal-900"
+              >
+                <span>About FrontDesk Technology</span>
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </button>
             </div>
 
             <div className="lg:col-span-7 divide-y divide-slate-200 border-t border-b border-slate-200">
@@ -1412,16 +1484,17 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
           </div>
         </section>
       </main>
+      )}
 
       {/* Quiet Footer */}
       <footer className="border-t border-slate-200 bg-slate-50/70">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
           <div>
             <p className="font-display text-lg font-bold text-slate-950">
-              FrontDesk AI
+              FrontDesk Technology
             </p>
             <p className="text-sm text-slate-500 mt-1">
-              © 2026 FrontDesk Technology · Kigali, Rwanda
+              Technology. Systems. Growth. · © 2026 FrontDesk Technology · Kigali, Rwanda
             </p>
           </div>
           <nav
@@ -1451,8 +1524,12 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => scrollToSection("about")}
-              className="hover:text-slate-950 transition-colors"
+              onClick={() => openPage("about")}
+              className={`transition-colors ${
+                activePage === "about"
+                  ? "text-teal-800 font-semibold"
+                  : "hover:text-slate-950"
+              }`}
             >
               About
             </button>
