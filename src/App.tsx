@@ -1799,13 +1799,17 @@ export default function App() {
         <FrontDeskLanding
           user={userMemory.user}
           authReady={userMemory.authReady}
+          isOwnerAdmin={isOwnerAdmin}
           onStartConversation={handleEnterConversation}
           onSignIn={userMemory.signIn}
+          onSignOut={userMemory.signOutUser}
+          onOpenSettings={isOwnerAdmin ? () => setIsSettingsOpen(true) : undefined}
           onOpenContactHub={() => {
             setIsCompanyHubOpen(true);
             loadCompanyHubData();
           }}
           signInError={userMemory.error}
+          onClearSignInError={userMemory.clearError}
         />
       ) : (
         <>

@@ -121,6 +121,11 @@ export const FrontDeskAboutPage: React.FC<FrontDeskAboutPageProps> = ({
           </button>
 
           <div className="max-w-3xl">
+            <img
+              src="/assets/frontdesk-logo-horizontal.png"
+              alt="FrontDesk Technology — Technology. Intelligence. Innovation."
+              className="h-14 sm:h-16 w-auto object-contain mb-6"
+            />
             <p className="text-sm font-semibold text-teal-800">
               About FrontDesk Technology · Rwanda
             </p>

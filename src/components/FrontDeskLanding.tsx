@@ -30,14 +30,18 @@ import { FrontDeskAboutPage } from "./FrontDeskAboutPage";
 interface FrontDeskLandingProps {
   user: User | null;
   authReady: boolean;
+  isOwnerAdmin: boolean;
   onStartConversation: (options?: {
     mission?: MissionId;
     language?: LanguageCode;
     faceId?: string;
   }) => void;
   onSignIn: () => Promise<void>;
+  onSignOut: () => Promise<void>;
+  onOpenSettings?: () => void;
   onOpenContactHub: () => void;
   signInError?: string | null;
+  onClearSignInError?: () => void;
 }
 
 type PreviewTab = "conversation" | "course" | "document";
@@ -388,12 +392,26 @@ type LegalModalType = "privacy" | "terms" | null;
 export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
   user,
   authReady,
+  isOwnerAdmin,
   onStartConversation,
   onSignIn,
+  onSignOut,
+  onOpenSettings,
   onOpenContactHub,
   signInError,
+  onClearSignInError,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [adminModalOpen, setAdminModalOpen] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const params = new URLSearchParams(window.location.search);
+    return (
+      params.get("admin") === "1" ||
+      params.get("admin") === "true" ||
+      window.location.pathname === "/admin" ||
+      window.location.hash === "#admin"
+    );
+  });
   const [activePage, setActivePage] = useState<"home" | "about">(() => {
     if (typeof window === "undefined") return "home";
     const params = new URLSearchParams(window.location.search);
@@ -428,6 +446,22 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
       await onSignIn();
     } finally {
       setIsSigningIn(false);
+    }
+  };
+
+  const closeAdminModal = () => {
+    setAdminModalOpen(false);
+    onClearSignInError?.();
+    if (typeof window !== "undefined") {
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete("admin");
+        if (url.pathname === "/admin") url.pathname = "/";
+        if (url.hash === "#admin") url.hash = "";
+        window.history.replaceState({}, "", url.toString());
+      } catch {
+        // ignore sandboxed history errors
+      }
     }
   };
 
@@ -489,9 +523,14 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
               e.preventDefault();
               openPage("home");
             }}
-            className="font-display text-xl font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-2.5 font-display text-xl font-bold tracking-tight text-slate-950 whitespace-nowrap shrink-0"
           >
-            FrontDesk AI
+            <img
+              src="/assets/frontdesk-mark.png"
+              alt="FrontDesk Technology logo"
+              className="w-8 h-8 object-contain shrink-0"
+            />
+            <span>FrontDesk AI</span>
           </a>
 
           {/* Zone 2: Clean single-line text navigation links */}
@@ -541,23 +580,16 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
             </button>
           </nav>
 
-          {/* Zone 3: Sign in + Primary CTA */}
-          <div className="hidden sm:flex items-center gap-4 shrink-0">
-            {user ? (
-              <span className="inline-flex items-center gap-1.5 text-[15px] font-medium text-slate-700 whitespace-nowrap shrink-0 max-w-[140px] truncate">
-                <UserIcon className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {user.displayName?.split(" ")[0] || "Signed in"}
-                </span>
-              </span>
-            ) : (
+          {/* Zone 3: Primary CTA (Admin controls shown only to verified owner) */}
+          <div className="hidden sm:flex items-center gap-3 shrink-0">
+            {isOwnerAdmin && onOpenSettings && (
               <button
                 type="button"
-                disabled={!authReady || isSigningIn}
-                onClick={() => void handleSignInClick()}
-                className="text-[15px] font-medium text-slate-700 hover:text-slate-950 transition-colors whitespace-nowrap shrink-0 disabled:opacity-50"
+                onClick={onOpenSettings}
+                className="min-h-[42px] px-3.5 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 text-[14px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
-                {isSigningIn ? "Signing in…" : "Sign in"}
+                <ShieldCheck className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                <span>Admin Settings</span>
               </button>
             )}
             <button
@@ -627,18 +659,17 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
               </button>
             </div>
             <div className="pt-3 border-t border-slate-100 flex flex-col gap-2.5">
-              {!user && (
+              {isOwnerAdmin && onOpenSettings && (
                 <button
                   type="button"
-                  disabled={!authReady || isSigningIn}
                   onClick={() => {
                     setMobileMenuOpen(false);
-                    void handleSignInClick();
+                    onOpenSettings();
                   }}
                   className="w-full min-h-[46px] py-2.5 px-4 rounded-lg border border-slate-300 text-[15px] font-semibold text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center gap-2"
                 >
-                  <LogIn className="w-4 h-4" />
-                  <span>{isSigningIn ? "Signing in…" : "Sign in"}</span>
+                  <ShieldCheck className="w-4 h-4 text-teal-700" aria-hidden="true" />
+                  <span>Admin Settings</span>
                 </button>
               )}
               <button
@@ -1490,10 +1521,12 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
       <footer className="border-t border-slate-200 bg-slate-50/70">
         <div className="max-w-6xl mx-auto px-5 sm:px-8 py-12 flex flex-col md:flex-row md:items-center md:justify-between gap-6">
           <div>
-            <p className="font-display text-lg font-bold text-slate-950">
-              FrontDesk Technology
-            </p>
-            <p className="text-sm text-slate-500 mt-1">
+            <img
+              src="/assets/frontdesk-logo-horizontal.png"
+              alt="FrontDesk Technology — Technology. Intelligence. Innovation."
+              className="h-11 sm:h-12 w-auto object-contain"
+            />
+            <p className="text-sm text-slate-500 mt-3">
               Technology. Systems. Growth. · © 2026 FrontDesk Technology · Kigali, Rwanda
             </p>
           </div>
@@ -1630,6 +1663,122 @@ export const FrontDeskLanding: React.FC<FrontDeskLandingProps> = ({
               >
                 Close
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Private Admin Sign-In Dialog (opened only via /admin, ?admin=1, or #admin) */}
+      {adminModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Admin Sign In"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white border border-slate-200 shadow-2xl overflow-hidden">
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShieldCheck className="w-5 h-5 text-teal-700" aria-hidden="true" />
+                <h2 className="font-display text-lg font-bold text-slate-950">
+                  Admin Access
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={closeAdminModal}
+                aria-label="Close admin dialog"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 hover:text-slate-900"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="p-5 space-y-4 text-[15px] text-slate-700">
+              {signInError && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-3 text-sm text-rose-900 leading-relaxed"
+                >
+                  {signInError}
+                </div>
+              )}
+
+              {!user ? (
+                <>
+                  <p className="text-sm text-slate-600 leading-relaxed">
+                    Sign in with the verified administrator Google account to
+                    manage API keys, presenters, and site settings.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={!authReady || isSigningIn}
+                    onClick={() => void handleSignInClick()}
+                    className="w-full min-h-[46px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 disabled:opacity-50 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+                  >
+                    <LogIn className="w-4 h-4" aria-hidden="true" />
+                    <span>
+                      {isSigningIn ? "Signing in…" : "Sign in with Google"}
+                    </span>
+                  </button>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    On mobile, open this link in Chrome or Safari (not inside
+                    WhatsApp) so Google sign-in popups are allowed.
+                  </p>
+                </>
+              ) : isOwnerAdmin ? (
+                <div className="space-y-3">
+                  <div className="rounded-xl bg-teal-50 border border-teal-200 p-3.5 flex items-center gap-2.5 text-sm text-teal-950">
+                    <UserIcon className="w-4 h-4 text-teal-700 shrink-0" aria-hidden="true" />
+                    <span className="truncate font-medium">
+                      Signed in as {user.email}
+                    </span>
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {onOpenSettings && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          closeAdminModal();
+                          onOpenSettings();
+                        }}
+                        className="w-full min-h-[46px] px-4 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-semibold inline-flex items-center justify-center gap-2"
+                      >
+                        <ShieldCheck className="w-4 h-4" aria-hidden="true" />
+                        <span>Open Admin Settings</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        closeAdminModal();
+                        onStartConversation();
+                      }}
+                      className="w-full min-h-[44px] px-4 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-900 text-sm font-semibold"
+                    >
+                      Open Live Studio
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void onSignOut()}
+                      className="w-full min-h-[42px] px-4 rounded-xl text-slate-600 hover:bg-slate-100 text-sm font-medium"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <p className="rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-3 text-sm text-amber-950 leading-relaxed">
+                    Signed in as <strong className="break-all">{user.email}</strong>. This account does not have admin access.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void onSignOut()}
+                    className="w-full min-h-[44px] px-4 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-semibold"
+                  >
+                    Sign out
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

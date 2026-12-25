@@ -1,11 +1,31 @@
 import { initializeApp } from "firebase/app";
 import { getAuth, GoogleAuthProvider } from "firebase/auth";
-import { doc, getDocFromServer, getFirestore } from "firebase/firestore";
+import {
+  doc,
+  type Firestore,
+  getDocFromServer,
+  getFirestore,
+  initializeFirestore,
+} from "firebase/firestore";
 import firebaseConfig from "../../firebase-applet-config.json";
 
 const app = initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+let firestoreDb: Firestore;
+try {
+  firestoreDb = initializeFirestore(
+    app,
+    {
+      experimentalForceLongPolling: true,
+      experimentalLongPollingOptions: { timeoutSeconds: 15 },
+    },
+    firebaseConfig.firestoreDatabaseId
+  );
+} catch {
+  firestoreDb = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+}
+
+export const db = firestoreDb;
 export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: "select_account" });
@@ -63,14 +83,30 @@ export function handleFirestoreError(
 }
 
 async function testConnection() {
+  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+    return;
+  }
+  const tryProbe = () => getDocFromServer(doc(db, "test", "connection"));
   try {
-    await getDocFromServer(doc(db, "test", "connection"));
+    await tryProbe();
   } catch (error) {
     if (
       error instanceof Error &&
       error.message.includes("the client is offline")
     ) {
-      console.error("Please check your Firebase configuration.");
+      // Retry once after a brief delay to ignore transient proxy/cold-start stalls
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      try {
+        await tryProbe();
+      } catch (retryError) {
+        if (
+          retryError instanceof Error &&
+          retryError.message.includes("the client is offline") &&
+          (typeof navigator === "undefined" || navigator.onLine)
+        ) {
+          console.error("Please check your Firebase configuration.");
+        }
+      }
     }
   }
 }

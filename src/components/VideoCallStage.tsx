@@ -1143,6 +1143,13 @@ export function VideoCallStage({
         {/* Minimal Floating Top Chrome (Responsive: zero overflow on 360px phones) */}
         <header className="relative z-30 safe-top px-3.5 sm:px-5 pb-2 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 min-w-0">
+            <span className="w-6 h-6 sm:w-7 sm:h-7 rounded-md bg-white/95 p-0.5 shadow-xs flex items-center justify-center shrink-0">
+              <img
+                src="/assets/frontdesk-mark.png"
+                alt="FrontDesk"
+                className="w-full h-full object-contain"
+              />
+            </span>
             <span className="font-display text-base sm:text-lg font-bold tracking-tight text-white drop-shadow-xs whitespace-nowrap shrink-0">
               FrontDesk
             </span>

@@ -98,9 +98,54 @@ export function useUserMemory(language: LanguageCode) {
     try {
       await signInWithPopup(auth, googleProvider);
     } catch (err) {
+      const code =
+        typeof err === "object" &&
+        err !== null &&
+        "code" in err &&
+        typeof (err as { code?: unknown }).code === "string"
+          ? (err as { code: string }).code
+          : "";
+      const host =
+        typeof window !== "undefined" ? window.location.hostname : "this domain";
+
+      if (
+        code === "auth/popup-closed-by-user" ||
+        code === "auth/cancelled-popup-request"
+      ) {
+        setError(null);
+        return;
+      }
+      if (code === "auth/unauthorized-domain") {
+        setError(
+          `This domain (${host}) is not authorized in Firebase Authentication. Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains.`
+        );
+        return;
+      }
+      if (code === "auth/popup-blocked") {
+        setError(
+          "Your browser blocked the Google sign-in popup. Allow popups for this site and try again (or open the link in Chrome/Safari)."
+        );
+        return;
+      }
+      if (code === "auth/operation-not-supported-in-this-environment") {
+        setError(
+          "Google sign-in is not supported in this in-app browser. Open this link in Chrome or Safari and try again."
+        );
+        return;
+      }
+      if (code === "auth/network-request-failed") {
+        setError(
+          "Network error while contacting Google Sign-In. Check your internet connection and try again."
+        );
+        return;
+      }
+      if (code === "auth/user-disabled") {
+        setError("This account has been disabled.");
+        return;
+      }
       setError(
-        err instanceof Error && err.message.includes("popup-closed")
-          ? null
+        code
+          ? `Sign-in could not complete (${code}). Please try again.`
           : "Sign-in could not complete. Please allow popups and try again."
       );
     }
